@@ -4,14 +4,26 @@ import pytest
 
 import neocompute
 from neocompute.config import reset_config
+from neocompute.runtime import context
 
 
 @pytest.fixture(autouse=True)
 def isolated_state(tmp_path, monkeypatch):
     """Give every test its own state directory and default config."""
-    for var in ("NEOCOMPUTE_PROVIDER", "NEOCOMPUTE_FREE_ONLY", "NEOCOMPUTE_STATE_DIR"):
+    for var in (
+        "NEOCOMPUTE_PROVIDER",
+        "NEOCOMPUTE_FREE_ONLY",
+        "NEOCOMPUTE_STATE_DIR",
+        "NEOCOMPUTE_STORAGE",
+        "NEOCOMPUTE_CONTEXT",
+        "NEOCOMPUTE_PATH_MAP",
+    ):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("NEOCOMPUTE_CONFIG", str(tmp_path / "no-config.toml"))  # never the user's real file
+    context.reset()
     reset_config()
-    neocompute.configure(state_dir=tmp_path / "state", poll_interval=0.1)
+    # auto_providers is pinned so no test reaches real Modal / Hugging Face / Kaggle accounts.
+    neocompute.configure(state_dir=tmp_path / "state", poll_interval=0.1, auto_providers=["local"])
     yield tmp_path / "state"
+    context.reset()
     reset_config()

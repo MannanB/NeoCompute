@@ -1,7 +1,6 @@
 import pytest
 
 from neocompute.core.resources import GPU, ComputeOffer, GPUOffer, ResourceSpec, gpu_type_matches
-from neocompute.core.scheduler import eligible_offers
 
 
 def offer(**kw):
@@ -51,12 +50,13 @@ def test_offer_matching():
     assert unknown_vram.mismatches(ResourceSpec(gpu=GPU(min_vram=8))) == ["GPU memory unknown"]
 
 
-def test_free_only_rejects_unknown_and_paid():
-    free, paid, unknown = offer(name="free"), offer(name="paid", price_per_hour=1.2), offer(name="unk", price_per_hour=None)
-    eligible, rejected = eligible_offers([unknown, paid, free], ResourceSpec(), free_only=True)
-    assert [o.name for o in eligible] == ["free"]
-    assert any("cost unknown" in r for r in rejected)
-    assert any("$1.2/h" in r for r in rejected)
-
-    eligible, _ = eligible_offers([unknown, paid, free], ResourceSpec(), free_only=False)
-    assert [o.name for o in eligible] == ["free", "paid", "unk"]
+def test_cost_estimates():
+    spec = ResourceSpec(cpu=2, memory_gb=4, timeout=1800)
+    usage = offer(price_per_hour=1.0, cpu_price_per_hour=0.05, memory_price_per_gb_hour=0.01)
+    assert usage.hourly_cost(spec) == pytest.approx(1.0 + 0.1 + 0.04)
+    assert usage.max_cost(spec) == pytest.approx(1.14 / 2)
+    assert usage.hourly_cost(ResourceSpec()) == pytest.approx(1.06)  # unrequested cpu/memory priced at 1
+    assert offer(price_per_hour=None).hourly_cost(spec) is None
+    assert offer().is_free
+    assert not offer(quota="gpu_hours").is_free
+    assert not usage.is_free

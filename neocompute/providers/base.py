@@ -17,15 +17,23 @@ from neocompute.errors import UnsupportedCapabilityError
 
 if TYPE_CHECKING:
     from neocompute.config import Config
+    from neocompute.core.quota import QuotaPolicy
 
 
 class Provider(ABC):
     name: ClassVar[str]
+    local_filesystem: ClassVar[bool] = False
+    """Jobs run on this machine and can read its files (only the local provider)."""
 
     @classmethod
     def from_config(cls, options: dict[str, Any], config: Config) -> Provider:
         """Build an instance from ``config.providers[name]``."""
         return cls(**options)
+
+    @classmethod
+    def availability(cls, options: dict[str, Any]) -> str | None:
+        """``None`` if usable here, else why not (SDK missing, no credentials). Must be cheap and offline."""
+        return None
 
     # Discovery
 
@@ -34,6 +42,14 @@ class Provider(ABC):
 
     @abstractmethod
     async def offers(self) -> list[ComputeOffer]: ...
+
+    def quota_policies(self) -> list[QuotaPolicy]:
+        """Free allowances that offers draw on through ``ComputeOffer.quota``."""
+        return []
+
+    async def live_usage(self) -> dict[str, float]:
+        """Usage per quota name in the current window, if the provider reports it."""
+        return {}
 
     def validate(self, workload: Workload) -> None:
         """Raise ``UnsupportedCapabilityError`` if the workload needs an unsupported feature."""
@@ -57,8 +73,9 @@ class Provider(ABC):
     # Job lifecycle
 
     @abstractmethod
-    async def submit(self, workload: Workload, job_id: str) -> JobHandle:
-        """Start the workload. Submitting the same ``job_id`` twice must not start it twice."""
+    async def submit(self, workload: Workload, job_id: str, offer: ComputeOffer) -> JobHandle:
+        """Start the workload on ``offer``. Submitting the same ``job_id`` twice must not start it twice
+        where the provider makes that possible."""
 
     @abstractmethod
     async def status(self, handle: JobHandle) -> JobStatus: ...
@@ -89,8 +106,9 @@ class Provider(ABC):
 
     @abstractmethod
     async def cancel(self, handle: JobHandle) -> None:
-        """Stop the job. Does nothing if it already ended."""
+        """Stop the job. Does nothing if it already ended. Raises
+        ``UnsupportedCapabilityError`` if the provider cannot cancel."""
 
     @abstractmethod
     async def cleanup(self, handle: JobHandle) -> None:
-        """Release everything the job holds; cancels it first if it is still running."""
+        """Release everything the job holds; cancels it first if it is still running and cancellable."""

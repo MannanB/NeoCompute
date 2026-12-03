@@ -11,7 +11,8 @@ Options (``configure(providers={"local": {...}})``):
 Subprocess mode uses the host environment. It cannot install packages, so
 it checks that the image's packages are already installed. Mounts and
 volumes go inside the job directory; use ``neocompute.resolve_path`` to
-reach them.
+reach them. Volumes are snapshots synced by the worker, as on every other
+provider (see ``neocompute.runtime.context``).
 
 Each job lives in ``<root>/jobs/<job_id>/``, and a separate launcher
 process supervises it. Status comes from files in that directory and the
@@ -133,6 +134,7 @@ def _signal_group(pid: int, sig: int) -> None:
 
 
 class LocalProvider(Provider):
+    local_filesystem = True
     name = "local"
 
     def __init__(
@@ -144,6 +146,7 @@ class LocalProvider(Provider):
         max_concurrency: int | None = None,
         docker_image: str | None = None,
         docker_binary: str = "docker",
+        storage_dir: str | os.PathLike[str] | None = None,
     ) -> None:
         if mode not in ("subprocess", "docker"):
             raise ConfigError(f"Local provider mode must be 'subprocess' or 'docker', not {mode!r}")
@@ -151,7 +154,7 @@ class LocalProvider(Provider):
             raise ConfigError("The local provider currently supports POSIX systems only")
         self.root = Path(root).expanduser().absolute()
         self.jobs_dir = self.root / "jobs"
-        self.volumes_dir = self.root / "volumes"
+        self.storage_dir = Path(storage_dir).absolute() if storage_dir else None
         self.mode: Mode = mode
         self.python = python or sys.executable
         self.max_concurrency = max_concurrency or os.cpu_count() or 1
@@ -161,8 +164,20 @@ class LocalProvider(Provider):
         self._offers: list[ComputeOffer] | None = None
 
     @classmethod
+    def availability(cls, options: dict[str, Any]) -> str | None:
+        if os.name != "posix":
+            return "POSIX only"
+        if options.get("mode") == "docker" and not shutil.which(options.get("docker_binary", "docker")):
+            return "docker not found"
+        return None
+
+    @classmethod
     def from_config(cls, options: dict[str, Any], config: Config) -> LocalProvider:
         root = options.pop("root", config.state_dir / "local")
+        if config.storage is None:
+            options.setdefault("storage_dir", config.state_dir / "storage")
+        elif "://" not in config.storage or config.storage.startswith("file://"):
+            options.setdefault("storage_dir", config.storage.removeprefix("file://"))
         return cls(root, **options)
 
     # Discovery
@@ -229,7 +244,7 @@ class LocalProvider(Provider):
 
     # Job lifecycle
 
-    async def submit(self, workload: Workload, job_id: str) -> JobHandle:
+    async def submit(self, workload: Workload, job_id: str, offer: ComputeOffer | None = None) -> JobHandle:
         return await asyncio.to_thread(self._submit, workload, job_id)
 
     def _handle(self, job_id: str, job_dir: Path, pid: int, function: str | None) -> JobHandle:
@@ -300,10 +315,6 @@ class LocalProvider(Provider):
             else:
                 shutil.copy2(mount.source, dest)
             path_map[mount.target] = str(dest)
-        for volume in workload.volumes:
-            vdir = self.volumes_dir / volume.name
-            vdir.mkdir(parents=True, exist_ok=True)
-            path_map[volume.target] = str(vdir)
         return path_map
 
     def _subprocess_command(
@@ -347,13 +358,14 @@ class LocalProvider(Provider):
             cmd += ["--memory", f"{int(res.memory_gb * 1024)}m"]
         for mount in workload.image.mounts:
             cmd += ["-v", f"{job_dir / FS_DIR / mount.target.lstrip('/')}:{mount.target}:ro"]
-        for volume in workload.volumes:
-            cmd += ["-v", f"{self.volumes_dir / volume.name}:{volume.target}"]
+        if self.storage_dir is not None:  # volumes and checkpoints in local storage, at the same path
+            self.storage_dir.mkdir(parents=True, exist_ok=True)
+            cmd += ["-v", f"{self.storage_dir}:{self.storage_dir}"]
         for key, value in workload.env.items():
             cmd += ["-e", f"{key}={value}"]
         for key in workload.secrets:  # value comes from the docker client's env, not argv
             cmd += ["-e", key]
-        packages = [f"cloudpickle=={cloudpickle.__version__}", *workload.image.pip_packages]
+        packages = [f"cloudpickle=={cloudpickle.__version__}", "fsspec", *workload.image.pip_packages]
         script = (
             "pip install --quiet --disable-pip-version-check --root-user-action=ignore "
             + " ".join(shlex.quote(p) for p in packages)

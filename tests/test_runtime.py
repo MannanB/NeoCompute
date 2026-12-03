@@ -51,14 +51,14 @@ def test_user_functions_and_classes_pickled_by_value(tmp_path):
         text=True,
     )
     assert proc.returncode == 0, proc.stderr
-    assert serialization.loads((tmp_path / RESULT_FILE).read_bytes()) == {"ok": True, "value": 5.0}
+    assert serialization.loads((tmp_path / RESULT_FILE).read_bytes()) ["value"] == 5.0
     assert __name__ not in cloudpickle.list_registry_pickle_by_value()
 
 
 def test_worker_success_and_kwargs(tmp_path):
     (tmp_path / PAYLOAD_FILE).write_bytes(serialization.dumps_call(add, (1,), {"b": 2}))
     assert run(tmp_path) == 0
-    assert serialization.loads((tmp_path / RESULT_FILE).read_bytes()) == {"ok": True, "value": 3}
+    assert serialization.loads((tmp_path / RESULT_FILE).read_bytes()) ["value"] == 3
 
 
 def test_worker_application_error(tmp_path):

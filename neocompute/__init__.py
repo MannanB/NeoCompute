@@ -18,6 +18,9 @@ _EXPORTS: dict[str, str] = {
     "FunctionCall": "neocompute.api.function",
     "Image": "neocompute.api.image",
     "Volume": "neocompute.api.volume",
+    "VolumeInfo": "neocompute.api.volume",
+    "list_volumes": "neocompute.api.volume",
+    "VolumeConflictError": "neocompute.runtime.context",
     "GPU": "neocompute.core.resources",
     "ResourceSpec": "neocompute.core.resources",
     "ComputeOffer": "neocompute.core.resources",
@@ -31,6 +34,13 @@ _EXPORTS: dict[str, str] = {
     "configure": "neocompute.config",
     "get_config": "neocompute.config",
     "resolve_path": "neocompute.runtime.paths",
+    "quotas": "neocompute.api.quotas",
+    "plan": "neocompute.api.quotas",
+    "QuotaStatus": "neocompute.core.quota",
+    "QuotaPolicy": "neocompute.core.quota",
+    "ArtifactRef": "neocompute.storage",
+    "ArtifactStore": "neocompute.storage",
+    "open_storage": "neocompute.storage",
     "ComputeError": "neocompute.errors",
     "ConfigError": "neocompute.errors",
     "UnsupportedCapabilityError": "neocompute.errors",
@@ -42,10 +52,16 @@ _EXPORTS: dict[str, str] = {
     "RemoteError": "neocompute.errors",
 }
 
-__all__ = sorted(_EXPORTS)
+_SUBMODULES = {"checkpoint"}
+
+__all__ = sorted({*_EXPORTS, *_SUBMODULES})
 
 
 def __getattr__(name: str) -> Any:
+    if name in _SUBMODULES:
+        value = importlib.import_module(f"neocompute.{name}")
+        globals()[name] = value
+        return value
     module = _EXPORTS.get(name)
     if module is None:
         raise AttributeError(f"module 'neocompute' has no attribute {name!r}")
@@ -62,8 +78,12 @@ if TYPE_CHECKING:
     from neocompute.api.app import App
     from neocompute.api.function import Function, FunctionCall
     from neocompute.api.image import Image
-    from neocompute.api.volume import Volume
+    from neocompute.api.quotas import plan, quotas
+    from neocompute import checkpoint
+    from neocompute.api.volume import Volume, VolumeInfo, list_volumes
+    from neocompute.runtime.context import VolumeConflictError
     from neocompute.config import Config, configure, get_config
+    from neocompute.core.quota import QuotaPolicy, QuotaStatus
     from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
     from neocompute.core.resources import GPU, Capabilities, ComputeOffer, ResourceSpec
     from neocompute.core.workload import Workload
@@ -79,3 +99,4 @@ if TYPE_CHECKING:
         UnsupportedCapabilityError,
     )
     from neocompute.runtime.paths import resolve_path
+    from neocompute.storage import ArtifactRef, ArtifactStore, open_storage

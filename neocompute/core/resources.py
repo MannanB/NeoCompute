@@ -92,19 +92,47 @@ class ComputeOffer(BaseModel):
     memory_gb: float | None = None
     price_per_hour: float | None = None
     """USD per hour. ``0`` means free; ``None`` means unknown."""
+    cpu_price_per_hour: float = 0.0
+    """Extra USD per requested CPU core per hour, for providers that bill CPU separately."""
+    memory_price_per_gb_hour: float = 0.0
+    """Extra USD per requested GB of memory per hour."""
+    quota: str | None = None
+    """Name of the provider quota this offer draws on (see ``QuotaPolicy``), if any."""
     max_timeout: int | None = None
     """Longest job the offer allows, in seconds; ``None`` means no limit."""
     available: bool = True
+    unavailable_reason: str | None = None
+    """Why ``available`` is false, e.g. no GPU quota in the region."""
 
     @property
     def is_free(self) -> bool:
-        return self.price_per_hour == 0
+        """Costs nothing and draws on no quota."""
+        return self.price_per_hour == 0 and self.cpu_price_per_hour == 0 and self.memory_price_per_gb_hour == 0 and self.quota is None
+
+    def hourly_cost(self, spec: ResourceSpec) -> float | None:
+        """List price per hour for ``spec`` in USD; ``None`` if unknown.
+
+        Unrequested CPU and memory are priced at 1 core and 1 GB, which
+        overestimates small containers on usage-billed providers.
+        """
+        if self.price_per_hour is None:
+            return None
+        return (
+            self.price_per_hour
+            + self.cpu_price_per_hour * (spec.cpu or 1.0)
+            + self.memory_price_per_gb_hour * (spec.memory_gb or 1.0)
+        )
+
+    def max_cost(self, spec: ResourceSpec) -> float | None:
+        """Cost if the job runs until its timeout."""
+        hourly = self.hourly_cost(spec)
+        return None if hourly is None else hourly * spec.timeout / 3600
 
     def mismatches(self, spec: ResourceSpec) -> list[str]:
         """Reasons this offer cannot satisfy ``spec``. Unknown values do not satisfy a requirement."""
         reasons: list[str] = []
         if not self.available:
-            reasons.append("unavailable")
+            reasons.append(self.unavailable_reason or "unavailable")
         if spec.gpu is not None:
             if self.gpu is None:
                 reasons.append("no GPU")

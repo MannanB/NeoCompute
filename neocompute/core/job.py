@@ -40,6 +40,8 @@ class JobStatus(BaseModel):
     failure: FailureKind | None = None
     exit_code: int | None = None
     message: str | None = None
+    runtime_seconds: float | None = None
+    """Billable running time, when the provider reports it."""
 
 
 def new_job_id() -> str:

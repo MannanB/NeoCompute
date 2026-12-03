@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
+import pickle
 import sys
+from pathlib import Path
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
 
 from neocompute._sync import run_sync
 from neocompute.config import get_config
+from neocompute.core import jobcontext
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.resources import ResourceSpec
 from neocompute.core.scheduler import get_scheduler
@@ -20,9 +24,11 @@ from neocompute.errors import (
     InfrastructureError,
     JobCancelledError,
     JobNotFoundError,
+    NoEligibleOfferError,
     RemoteError,
+    UnsupportedCapabilityError,
 )
-from neocompute.providers import get_provider
+from neocompute.providers import AUTO, get_provider
 from neocompute.providers.base import Provider
 from neocompute.runtime import serialization
 from neocompute.runtime.worker import RESULT_FILE
@@ -36,42 +42,120 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 _LOG_TAIL_LINES = 30
+DEFAULT_MAP_CONCURRENCY = 16
+
+log = logging.getLogger("neocompute")
+
+
+def _add_note(exc: BaseException, note: str) -> None:
+    if sys.version_info >= (3, 11):
+        exc.add_note(note)
+
+
+def _call_file(call_id: str) -> Path:
+    return Path(get_config().state_dir) / "calls" / f"{call_id}.pkl"
+
+
+def _save_call(call_id: str, workload: Workload, provider: str | None, max_attempts: int) -> None:
+    """Keep what failover needs, so a new process can still move the call. Secrets are not written."""
+    if max_attempts <= 1:
+        return
+    path = _call_file(call_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"workload": workload.model_copy(update={"secrets": {}}), "provider": provider, "max_attempts": max_attempts}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(pickle.dumps(data))
+    tmp.replace(path)
+
+
+def _load_call(call_id: str) -> dict[str, Any] | None:
+    try:
+        return pickle.loads(_call_file(call_id).read_bytes())
+    except FileNotFoundError:
+        return None
 
 
 class FunctionCall(Generic[R]):
-    """A submitted function call, like a future. Rebuild one later with ``FunctionCall.from_id``."""
+    """A submitted function call, like a future. Rebuild one later with ``FunctionCall.from_id``.
 
-    def __init__(self, handle: JobHandle, provider: Provider, store: StateStore) -> None:
+    A call may take several attempts: after an infrastructure failure it is
+    resubmitted to another offer (see ``Config.max_attempts``). ``call_id``
+    stays the same across attempts; ``job_id`` names the current attempt.
+    """
+
+    def __init__(
+        self,
+        handle: JobHandle,
+        provider: Provider,
+        store: StateStore,
+        *,
+        call_id: str | None = None,
+        workload: Workload | None = None,
+        provider_spec: str | None = None,
+        max_attempts: int = 1,
+        attempt: int = 1,
+    ) -> None:
         self.handle = handle
         self._provider = provider
         self._store = store
+        self.call_id = call_id or handle.job_id
+        self._workload = workload
+        self._provider_spec = provider_spec
+        self.max_attempts = max_attempts
+        self.attempt = attempt
         self._outcome: tuple[bool, Any] | None = None
+        self._checkpointed = False
 
     @property
     def job_id(self) -> str:
         return self.handle.job_id
 
     def __repr__(self) -> str:
-        return f"FunctionCall(job_id={self.job_id!r}, provider={self.handle.provider!r})"
+        return f"FunctionCall(call_id={self.call_id!r}, job_id={self.job_id!r}, provider={self.handle.provider!r})"
 
     @classmethod
-    def from_id(cls, job_id: str) -> FunctionCall[Any]:
+    def from_id(cls, call_or_job_id: str) -> FunctionCall[Any]:
+        """Reattach to a call by its call id (its latest attempt) or by one job id."""
         scheduler = get_scheduler()
-        record = scheduler.store.get_job(job_id)
+        store = scheduler.store
+        if call_or_job_id.startswith("call-"):
+            attempts = store.call_jobs(call_or_job_id)
+            if not attempts:
+                raise JobNotFoundError(call_or_job_id)
+            record = attempts[-1]
+        else:
+            record = store.get_job(call_or_job_id)
         if record.handle is None:
-            raise JobNotFoundError(f"Job {job_id} was never confirmed as submitted (state: {record.state.value})")
-        return cls(record.handle, get_provider(record.handle.provider, scheduler.config), scheduler.store)
+            raise JobNotFoundError(
+                f"Job {record.job_id} was never confirmed as submitted (state: {record.state.value})"
+            )
+        call_id = record.call_id or record.job_id
+        saved = _load_call(call_id) or {}
+        return cls(
+            record.handle,
+            get_provider(record.handle.provider, scheduler.config),
+            store,
+            call_id=call_id,
+            workload=saved.get("workload"),
+            provider_spec=saved.get("provider"),
+            max_attempts=saved.get("max_attempts", 1),
+            attempt=record.attempt,
+        )
 
     async def get_async(self, timeout: float | None = None) -> R:
         """Wait for the result. Re-raises the function's exception if it failed.
 
         ``timeout`` limits only how long this call waits; the job keeps running.
         """
-        if self._outcome is None:
+        while self._outcome is None:
             status = await self._provider.wait(self.handle, timeout=timeout, poll_interval=get_config().poll_interval)
             if not status.state.is_terminal:
                 raise TimeoutError(f"Job {self.job_id} still {status.state.value} after {timeout}s")
-            self._outcome = await self._resolve(status)
+            outcome = await self._resolve(status)
+            if not outcome[0] and isinstance(outcome[1], InfrastructureError) and await self._failover(outcome[1]):
+                continue
+            self._outcome = outcome
+            await self._finish(outcome)
         ok, value = self._outcome
         if ok:
             return value
@@ -80,19 +164,70 @@ class FunctionCall(Generic[R]):
     def get(self, timeout: float | None = None) -> R:
         return run_sync(self.get_async(timeout))
 
+    async def _failover(self, error: InfrastructureError) -> bool:
+        """Resubmit after an infrastructure failure, avoiding every offer that failed this call."""
+        if self._workload is None or self.attempt >= self.max_attempts:
+            return False
+        exclude = {(r.provider, r.offer.name) for r in self._store.call_jobs(self.call_id) if r.offer is not None}
+        try:
+            provider, handle = await get_scheduler().submit(
+                self._workload,
+                provider=self._provider_spec,
+                call_id=self.call_id,
+                attempt=self.attempt + 1,
+                exclude=exclude,
+            )
+        except (NoEligibleOfferError, UnsupportedCapabilityError, InfrastructureError) as exc:
+            _add_note(error, f"No failover after attempt {self.attempt} of {self.max_attempts}: {exc}")
+            return False
+        log.warning(
+            "Call %s: attempt %d on %s failed (%s); attempt %d submitted as %s on %s",
+            self.call_id,
+            self.attempt,
+            self.handle.provider,
+            str(error).splitlines()[0],
+            self.attempt + 1,
+            handle.job_id,
+            handle.provider,
+        )
+        self.handle, self._provider = handle, provider
+        self.attempt += 1
+        return True
+
+    async def _finish(self, outcome: tuple[bool, Any]) -> None:
+        _call_file(self.call_id).unlink(missing_ok=True)
+        if outcome[0] and self._checkpointed and not get_config().keep_checkpoints:
+            try:
+                storage = jobcontext.shared_storage(get_config())
+                await storage.delete_prefix(f"checkpoints/{self.call_id}")
+            except Exception as exc:
+                log.debug("Could not delete checkpoints of %s: %s", self.call_id, exc)
+
     async def _resolve(self, status: JobStatus) -> tuple[bool, Any]:
         outputs: dict[str, bytes] = {}
         if status.state in (JobState.SUCCEEDED, JobState.FAILED):
             outputs = await self._provider.fetch_outputs(self.handle, [RESULT_FILE])
         raw = outputs.get(RESULT_FILE)
         result = serialization.loads(raw) if raw is not None else None
+        self._checkpointed = bool(result and result.get("checkpointed"))
 
         if status.state is JobState.CANCELLED:
             outcome: tuple[bool, Any] = (False, JobCancelledError(f"Job {self.job_id} was cancelled", job_id=self.job_id))
         elif result is not None and result["ok"] and status.state is JobState.SUCCEEDED:
             outcome = (True, result["value"])
+        elif result is not None and not result["ok"] and result["stage"] == "prepare":
+            # The environment could not be set up (e.g. a mount could not be placed).
+            status = status.model_copy(update={"state": JobState.FAILED, "failure": FailureKind.INFRASTRUCTURE})
+            outcome = (
+                False,
+                InfrastructureError(
+                    f"Job {self.job_id} could not prepare its environment: {result['exc_type']}: {result['message']}\n"
+                    f"{result['traceback']}",
+                    job_id=self.job_id,
+                ),
+            )
         elif result is not None and not result["ok"]:
-            status = status.model_copy(update={"failure": FailureKind.APPLICATION})
+            status = status.model_copy(update={"state": JobState.FAILED, "failure": FailureKind.APPLICATION})
             outcome = (False, self._application_error(result))
         elif status.failure is FailureKind.TIMEOUT:
             outcome = (False, FunctionTimeoutError(f"Job {self.job_id} timed out", job_id=self.job_id))
@@ -169,6 +304,7 @@ class Function(Generic[P, R]):
         volumes: Mapping[str, Volume] | None = None,
         env: Mapping[str, str] | None = None,
         provider: str | None = None,
+        max_attempts: int | None = None,
     ) -> None:
         from neocompute.api.image import Image
 
@@ -176,7 +312,10 @@ class Function(Generic[P, R]):
         self.app = app
         self.image = image or Image.python()
         self.resources = resources or ResourceSpec()
-        self.volumes = tuple(VolumeMount(name=v.name, target=path) for path, v in (volumes or {}).items())
+        self.volumes = tuple(
+            VolumeMount(name=v.name, target=path, read_only=v.is_read_only) for path, v in (volumes or {}).items()
+        )
+        self._max_attempts = max_attempts
         self.env = {k: str(v) for k, v in (env or {}).items()}
         self._provider = provider
         functools.update_wrapper(self, fn)
@@ -184,6 +323,10 @@ class Function(Generic[P, R]):
     @property
     def provider_name(self) -> str:
         return self._provider or (self.app.provider if self.app else None) or get_config().provider
+
+    @property
+    def max_attempts(self) -> int:
+        return self._max_attempts or get_config().max_attempts
 
     @property
     def tag(self) -> str:
@@ -213,8 +356,24 @@ class Function(Generic[P, R]):
 
     async def spawn_async(self, *args: P.args, **kwargs: P.kwargs) -> FunctionCall[R]:
         scheduler = get_scheduler()
-        provider, handle = await scheduler.submit(self._workload(args, kwargs), provider=self.provider_name)
-        return FunctionCall(handle, provider, scheduler.store)
+        workload = self._workload(args, kwargs)
+        call_id = jobcontext.new_call_id()
+        attempts = self.max_attempts
+        _save_call(call_id, workload, self.provider_name, attempts)
+        try:
+            provider, handle = await scheduler.submit(workload, provider=self.provider_name, call_id=call_id)
+        except BaseException:
+            _call_file(call_id).unlink(missing_ok=True)
+            raise
+        return FunctionCall(
+            handle,
+            provider,
+            scheduler.store,
+            call_id=call_id,
+            workload=workload,
+            provider_spec=self.provider_name,
+            max_attempts=attempts,
+        )
 
     def spawn(self, *args: P.args, **kwargs: P.kwargs) -> FunctionCall[R]:
         return run_sync(self.spawn_async(*args, **kwargs))
@@ -224,7 +383,10 @@ class Function(Generic[P, R]):
         try:
             return await call.get_async()
         except asyncio.CancelledError:
-            await call.cancel_async()
+            try:
+                await call.cancel_async()
+            except UnsupportedCapabilityError as exc:
+                log.warning("Job %s keeps running: %s", call.job_id, exc)
             raise
 
     def remote(self, *args: P.args, **kwargs: P.kwargs) -> R:
@@ -241,7 +403,10 @@ class Function(Generic[P, R]):
         On the first failure (unless ``return_exceptions``), the calls still
         running are cancelled and the error is raised.
         """
-        limit = max_concurrency or get_provider(self.provider_name).capabilities().max_concurrency or 16
+        limit = max_concurrency
+        if limit is None and self.provider_name != AUTO:
+            limit = get_provider(self.provider_name).capabilities().max_concurrency
+        limit = limit or DEFAULT_MAP_CONCURRENCY
         semaphore = asyncio.Semaphore(limit)
 
         async def one(args: tuple[Any, ...]) -> R:

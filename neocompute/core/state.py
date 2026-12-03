@@ -1,8 +1,13 @@
-"""SQLite persistence for jobs and their provider handles.
+"""SQLite persistence for jobs, provider handles and quota usage.
 
 A job is recorded as ``submitting`` before the provider is called, so a
 crash between submission and recording leaves a visible row instead of an
 untracked resource.
+
+Quota accounting per job: ``quota_rate`` is units per hour (GPU hours or
+USD), ``reserved`` is the rate times the timeout (held while the job may
+still run), and ``consumed`` is the rate times the measured runtime, set
+once when the job is first seen finished.
 """
 
 from __future__ import annotations
@@ -11,12 +16,13 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
+from neocompute.core.resources import ComputeOffer
 from neocompute.errors import JobNotFoundError
 
 _SCHEMA = """
@@ -35,6 +41,24 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 """
 
+# Columns added after the first schema; applied to older databases on open.
+_ADDED_COLUMNS = {
+    "offer": "TEXT",
+    "timeout": "INTEGER",
+    "quota_name": "TEXT",
+    "quota_rate": "REAL NOT NULL DEFAULT 0",
+    "reserved": "REAL NOT NULL DEFAULT 0",
+    "consumed": "REAL",
+    "runtime_seconds": "REAL",
+    "finished_at": "TEXT",
+    "call_id": "TEXT",
+    "attempt": "INTEGER NOT NULL DEFAULT 1",
+    "volumes_rw": "TEXT",
+}
+
+_ACTIVE_STATES = (JobState.SUBMITTING.value, JobState.PENDING.value, JobState.RUNNING.value)
+_STALE_GRACE = timedelta(minutes=30)
+
 
 class JobRecord(BaseModel):
     job_id: str
@@ -45,12 +69,31 @@ class JobRecord(BaseModel):
     exit_code: int | None
     message: str | None
     handle: JobHandle | None
+    offer: ComputeOffer | None = None
+    timeout: int | None = None
+    quota_name: str | None = None
+    quota_rate: float = 0.0
+    reserved: float = 0.0
+    consumed: float | None = None
+    runtime_seconds: float | None = None
     created_at: datetime
     updated_at: datetime
+    finished_at: datetime | None = None
+    call_id: str | None = None
+    attempt: int = 1
+    volumes_rw: str | None = None
+
+    @property
+    def writable_volumes(self) -> list[str]:
+        return [v for v in (self.volumes_rw or "").split(",") if v]
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 class StateStore:
@@ -60,6 +103,10 @@ class StateStore:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(_SCHEMA)
+            existing = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+            for column, decl in _ADDED_COLUMNS.items():
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -70,29 +117,71 @@ class StateStore:
         finally:
             conn.close()
 
-    def create_job(self, job_id: str, *, provider: str, function: str | None) -> None:
-        now = _now()
+    def create_job(
+        self,
+        job_id: str,
+        *,
+        provider: str,
+        function: str | None,
+        offer: ComputeOffer | None = None,
+        timeout: int | None = None,
+        quota_name: str | None = None,
+        quota_rate: float = 0.0,
+        call_id: str | None = None,
+        attempt: int = 1,
+        writable_volumes: list[str] | tuple[str, ...] = (),
+    ) -> None:
+        now = _iso(_utcnow())
+        reserved = quota_rate * (timeout or 0) / 3600
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO jobs (job_id, function, provider, state, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (job_id, function, provider, JobState.SUBMITTING.value, now, now),
+                "INSERT INTO jobs (job_id, function, provider, state, offer, timeout, quota_name, quota_rate,"
+                " reserved, call_id, attempt, volumes_rw, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job_id,
+                    function,
+                    provider,
+                    JobState.SUBMITTING.value,
+                    offer.model_dump_json() if offer else None,
+                    timeout,
+                    quota_name,
+                    quota_rate,
+                    reserved,
+                    call_id or job_id,
+                    attempt,
+                    ",".join(sorted(set(writable_volumes))) or None,
+                    now,
+                    now,
+                ),
             )
 
     def mark_submitted(self, job_id: str, handle: JobHandle) -> None:
         self._update(job_id, state=JobState.PENDING.value, handle=handle.to_json())
 
     def update_status(self, job_id: str, status: JobStatus) -> None:
-        self._update(
-            job_id,
-            state=status.state.value,
-            failure=status.failure.value if status.failure else None,
-            exit_code=status.exit_code,
-            message=status.message,
-        )
+        fields: dict[str, object] = {
+            "state": status.state.value,
+            "failure": status.failure.value if status.failure else None,
+            "exit_code": status.exit_code,
+            "message": status.message,
+        }
+        if status.state.is_terminal:
+            record = self.get_job(job_id)
+            if record.finished_at is None:
+                now = _utcnow()
+                runtime = status.runtime_seconds
+                if runtime is None:  # unknown: count from creation, which includes queueing
+                    runtime = (now - record.created_at).total_seconds()
+                if record.timeout:
+                    runtime = min(runtime, float(record.timeout))
+                fields["runtime_seconds"] = runtime
+                fields["consumed"] = record.quota_rate * runtime / 3600
+                fields["finished_at"] = _iso(now)
+        self._update(job_id, **fields)
 
     def _update(self, job_id: str, **fields: object) -> None:
-        fields["updated_at"] = _now()
+        fields["updated_at"] = _iso(_utcnow())
         columns = ", ".join(f"{name} = ?" for name in fields)
         with self._connect() as conn:
             cursor = conn.execute(f"UPDATE jobs SET {columns} WHERE job_id = ?", (*fields.values(), job_id))
@@ -106,20 +195,107 @@ class StateStore:
             raise JobNotFoundError(job_id)
         return _record(row)
 
-    def list_jobs(self, *, state: JobState | None = None, limit: int = 100) -> list[JobRecord]:
-        query, params = "SELECT * FROM jobs", []
+    def list_jobs(
+        self,
+        *,
+        state: JobState | None = None,
+        provider: str | None = None,
+        function: str | None = None,
+        limit: int = 100,
+    ) -> list[JobRecord]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if function is not None:
+            clauses.append("function = ?")
+            params.append(function)
         if state is not None:
-            query += " WHERE state = ?"
+            clauses.append("state = ?")
             params.append(state.value)
+        if provider is not None:
+            clauses.append("provider = ?")
+            params.append(provider)
+        query = "SELECT * FROM jobs" + (f" WHERE {' AND '.join(clauses)}" if clauses else "")
         query += " ORDER BY created_at DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:
             return [_record(row) for row in conn.execute(query, params)]
 
+    def call_jobs(self, call_id: str) -> list[JobRecord]:
+        """Every attempt of a call, oldest first."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM jobs WHERE call_id = ? ORDER BY attempt, created_at", (call_id,))
+            return [_record(row) for row in rows]
+
+    def delete_job(self, job_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+
+    def all_unfinished(self) -> list[JobRecord]:
+        query = f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(_ACTIVE_STATES))}) ORDER BY created_at"
+        with self._connect() as conn:
+            return [_record(row) for row in conn.execute(query, _ACTIVE_STATES)]
+
+    def volume_writers(self, name: str) -> list[JobRecord]:
+        """Unfinished jobs that may still be running and write volume ``name``."""
+        now = _utcnow()
+        query = (
+            f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(_ACTIVE_STATES))})"
+            " AND ',' || volumes_rw || ',' LIKE ?"
+        )
+        with self._connect() as conn:
+            rows = [_record(r) for r in conn.execute(query, (*_ACTIVE_STATES, f"%,{name},%"))]
+        return [r for r in rows if self._may_be_running(r, now)]
+
+    # Scheduling and quota queries
+
+    def _unfinished(self, provider: str, quota_name: str | None = None) -> list[JobRecord]:
+        query = f"SELECT * FROM jobs WHERE provider = ? AND state IN ({','.join('?' * len(_ACTIVE_STATES))})"
+        params: list[object] = [provider, *_ACTIVE_STATES]
+        if quota_name is not None:
+            query += " AND quota_name = ?"
+            params.append(quota_name)
+        with self._connect() as conn:
+            return [_record(row) for row in conn.execute(query, params)]
+
+    def unfinished_jobs(self, provider: str) -> list[JobRecord]:
+        return self._unfinished(provider)
+
+    @staticmethod
+    def _may_be_running(record: JobRecord, now: datetime) -> bool:
+        if record.timeout is None:
+            return True
+        return record.created_at + timedelta(seconds=record.timeout) + _STALE_GRACE > now
+
+    def active_count(self, provider: str) -> int:
+        """Unfinished jobs on ``provider`` that may still be running."""
+        now = _utcnow()
+        return sum(1 for r in self._unfinished(provider) if self._may_be_running(r, now))
+
+    def quota_reserved(self, provider: str, quota_name: str) -> float:
+        """Units held by unfinished jobs that may still be running."""
+        now = _utcnow()
+        return sum(r.reserved for r in self._unfinished(provider, quota_name) if self._may_be_running(r, now))
+
+    def quota_consumed(self, provider: str, quota_name: str, since: datetime | None) -> float:
+        """Units used since ``since``: finished jobs, plus abandoned jobs counted at their full reservation."""
+        now = _utcnow()
+        query = "SELECT COALESCE(SUM(consumed), 0) FROM jobs WHERE provider = ? AND quota_name = ? AND finished_at IS NOT NULL"
+        params: list[object] = [provider, quota_name]
+        if since is not None:
+            query += " AND finished_at >= ?"
+            params.append(_iso(since))
+        with self._connect() as conn:
+            total = float(conn.execute(query, params).fetchone()[0])
+        for record in self._unfinished(provider, quota_name):
+            if not self._may_be_running(record, now) and (since is None or record.created_at >= since):
+                total += record.reserved
+        return total
+
 
 def _record(row: sqlite3.Row) -> JobRecord:
     data = dict(row)
     data["handle"] = JobHandle.from_json(data["handle"]) if data["handle"] else None
+    data["offer"] = ComputeOffer.model_validate_json(data["offer"]) if data.get("offer") else None
     return JobRecord.model_validate(data)
 
 

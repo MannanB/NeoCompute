@@ -40,6 +40,7 @@ class App:
         volumes: Mapping[str, Volume] | None = None,
         env: Mapping[str, str] | None = None,
         provider: str | None = None,
+        max_attempts: int | None = None,
     ) -> Callable[[F], Function[..., Any]]: ...
 
     def function(
@@ -55,8 +56,11 @@ class App:
         volumes: Mapping[str, Volume] | None = None,
         env: Mapping[str, str] | None = None,
         provider: str | None = None,
+        max_attempts: int | None = None,
     ) -> Any:
-        """Register a function. ``memory`` is in GB; ``timeout`` is in seconds."""
+        """Register a function. ``memory`` is in GB; ``timeout`` is in seconds.
+
+        ``max_attempts`` overrides ``Config.max_attempts`` (failover after infrastructure failures)."""
         resources = ResourceSpec(gpu=GPU.coerce(gpu), cpu=cpu, memory_gb=memory, timeout=timeout)
 
         def decorate(f: Callable[..., Any]) -> Function[..., Any]:
@@ -68,6 +72,7 @@ class App:
                 volumes=volumes,
                 env=env,
                 provider=provider,
+                max_attempts=max_attempts,
             )
             self.functions[f.__qualname__] = function
             return function

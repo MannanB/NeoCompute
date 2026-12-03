@@ -1,23 +1,69 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.21"]
 build-backend = "hatchling.build"
 
 [project]
 name = "neocompute"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Run decorated Python functions on any compute provider, preferring free quotas."
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["gpu", "compute", "serverless", "kaggle", "modal", "scheduling", "free-tier"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Distributed Computing",
+    "Typing :: Typed",
+]
 dependencies = [
     "pydantic>=2.6",
     "cloudpickle>=3.0",
+    "fsspec>=2024.6",
+    "typer>=0.12",
+    "rich>=13",
+    "tomli>=2; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+modal = ["modal>=1.5"]
+huggingface = ["huggingface_hub>=1.3"]
+kaggle = ["kaggle>=2.0"]
+lightning = ["lightning-sdk>=2026.12"]
+gcp = [
+    "google-cloud-batch>=0.22",
+    "google-cloud-billing>=1.21",
+    "google-cloud-compute>=1.59",
+    "google-cloud-logging>=3.17",
+    "gcsfs>=2024.6",
+]
+s3 = ["s3fs>=2024.6"]
+all = ["neocompute[modal,huggingface,kaggle,lightning,gcp,s3]"]
+dev = ["pytest>=8", "build>=1.2"]
+
+[project.scripts]
+neocompute = "neocompute.cli:main"
+ncpt = "neocompute.cli:main"
+nc = "neocompute.cli:main"
+
+[tool.hatch.version]
+path = "neocompute/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["neocompute"]
 
+[tool.hatch.build.targets.sdist]
+include = ["neocompute", "tests", "docs", "examples", "README.md", "pyproject.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: runs against real provider accounts; needs NEOCOMPUTE_INTEGRATION=1"]
+filterwarnings = ["ignore:'click.utils.get_:DeprecationWarning"]

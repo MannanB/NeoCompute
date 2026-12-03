@@ -17,8 +17,17 @@ from neocompute.errors import ConfigError
 if TYPE_CHECKING:
     from neocompute.providers.base import Provider
 
+AUTO = "auto"
+
 _registry: dict[str, type[Provider] | str] = {
     "local": "neocompute.providers.local:LocalProvider",
+    "kaggle": "neocompute.providers.kaggle:KaggleProvider",
+    "modal": "neocompute.providers.modal:ModalProvider",
+    "huggingface": "neocompute.providers.huggingface:HuggingFaceProvider",
+    "lightning": "neocompute.providers.lightning:LightningProvider",
+    "thunder": "neocompute.providers.thunder:ThunderProvider",
+    "gcp": "neocompute.providers.gcp:GcpProvider",
+    "colab": "neocompute.providers.colab:ColabProvider",
 }
 _instances: dict[tuple[str, str, str], Provider] = {}
 _lock = threading.Lock()
@@ -32,7 +41,8 @@ def register_provider(name: str, provider: type[Provider] | str) -> None:
 
 
 def available_providers() -> list[str]:
-    return sorted(_registry)
+    """Registered provider names, in default preference order for ``"auto"``."""
+    return list(_registry)
 
 
 def _resolve(name: str) -> type[Provider]:
@@ -50,11 +60,28 @@ def get_provider(name: str | None = None, config: Config | None = None) -> Provi
     """Return the shared provider instance for ``name`` under ``config``."""
     config = config or get_config()
     name = name or config.provider
+    if name == AUTO:
+        raise ConfigError("'auto' is a scheduling mode, not a provider; use Scheduler.candidates()")
     options = config.providers.get(name, {})
-    key = (name, str(config.state_dir), json.dumps(options, sort_keys=True, default=str))
+    key = (name, str(config.state_dir), json.dumps([options, config.storage, config.storage_options], sort_keys=True, default=str))
     with _lock:
         instance = _instances.get(key)
         if instance is None:
             instance = _resolve(name).from_config(dict(options), config)
             _instances[key] = instance
         return instance
+
+
+def provider_availability(name: str, config: Config | None = None) -> str | None:
+    """``None`` if ``name`` can be used here, else the reason it cannot."""
+    config = config or get_config()
+    try:
+        cls = _resolve(name)
+    except ImportError as exc:
+        return f"not installed ({exc.name or exc})"
+    return cls.availability(config.providers.get(name, {}))
+
+
+def auto_provider_names(config: Config | None = None) -> list[str]:
+    config = config or get_config()
+    return list(config.auto_providers) if config.auto_providers is not None else available_providers()

@@ -54,6 +54,7 @@ class VolumeMount(BaseModel):
 
     name: str
     target: str
+    read_only: bool = False
 
     @field_validator("target")
     @classmethod
