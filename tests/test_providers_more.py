@@ -263,11 +263,11 @@ class FakeThunderApi:
         self.created: list[dict] = []
 
     def list_instances(self):
-        for info in self.instances.values():  # boots on the first poll
+        for identifier, info in self.instances.items():  # boots on the first poll
             if info["status"] == "STARTING":
                 info["status"] = "PENDING_BOOT"
             elif info["status"] == "PENDING_BOOT":
-                info.update(status="RUNNING", ip="10.0.0.1")
+                info.update(status="RUNNING", ip=f"10.0.0.{int(identifier) + 1}")
         return {k: dict(v) for k, v in self.instances.items()}
 
     def create_instance(self, **spec):
@@ -282,15 +282,19 @@ class FakeThunderApi:
 
 
 def fake_ssh(home: Path, shims: Path):
-    """Run the command as if on the instance: a private HOME with a ``uv`` stand-in."""
-    (home / ".local" / "bin").mkdir(parents=True)
-    _exe(home / ".local" / "bin" / "uv", '#!/bin/sh\nshift 5\nexec python "$@"\n')  # drop: run --no-project --python X python
+    """Run the command as if on the instance: a fresh HOME per instance (by IP) with a ``uv`` stand-in."""
     calls = []
 
     def run(host, key_file, command, timeout):
         assert key_file.read_text() == "-----FAKE KEY-----"
         calls.append(command)
-        proc = subprocess.run(["sh", "-c", command], env=_env(shims, {"HOME": str(home)}), capture_output=True, timeout=timeout)
+        instance_home = home / host
+        uv = instance_home / ".local" / "bin" / "uv"
+        if not uv.exists():
+            uv.parent.mkdir(parents=True)
+            _exe(uv, '#!/bin/sh\nshift 5\nexec python "$@"\n')  # drop: run --no-project --python X python
+        env = _env(shims, {"HOME": str(instance_home)})
+        proc = subprocess.run(["sh", "-c", command], env=env, capture_output=True, timeout=timeout)
         return proc.returncode, (proc.stdout + proc.stderr).decode()
 
     run.calls = calls

@@ -60,7 +60,11 @@ _procs = []
 
 
 def _run_script(script_or_cmd, log_path, extra_env=None):
-    cmd = [sys.executable, "-I", "-c", script_or_cmd] if isinstance(script_or_cmd, str) else script_or_cmd
+    if isinstance(script_or_cmd, str):  # a file, not -c: Linux caps one argument at 128 KB
+        script_file = Path(log_path).with_suffix(".script.py")
+        script_file.write_text(script_or_cmd)
+        script_or_cmd = [sys.executable, "-I", str(script_file)]
+    cmd = script_or_cmd
     with open(log_path, "wb") as log:  # the child keeps its own copy of the descriptor
         proc = subprocess.Popen(cmd, env={**_env(), **(extra_env or {})}, stdout=log, stderr=subprocess.STDOUT)
     _procs.append(proc)

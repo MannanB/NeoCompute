@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 import io
 
 import pytest
@@ -40,7 +41,13 @@ def make_workload(tmp_path, target, fn=where_am_i, args=None):
 def run_script(script, cwd, timeout=120):
     # -I: ignore PYTHONPATH and the user site, like a fresh environment would.
     env = {k: v for k, v in os.environ.items() if not k.startswith("NEOCOMPUTE")}
-    return subprocess.run([sys.executable, "-I", "-c", script], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    # A file, not -c: Linux caps one argument at 128 KB and inlined scripts are bigger.
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+        f.write(script)
+    try:
+        return subprocess.run([sys.executable, "-I", f.name], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    finally:
+        os.unlink(f.name)
 
 
 def test_mount_archives_are_deterministic(tmp_path):
