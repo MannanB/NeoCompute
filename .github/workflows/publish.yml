@@ -12,17 +12,30 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.12"
+    defaults:
+      run:
+        shell: bash   # Git Bash on Windows
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
       - run: uv venv && uv pip install -e '.[all,dev]'   # tests use the provider SDKs (with fake clients)
-      - run: .venv/bin/python -m pytest -q
+      - name: pytest
+        run: |
+          if [ -x .venv/Scripts/python.exe ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          "$py" -m pytest -q
 
   build:
     needs: test

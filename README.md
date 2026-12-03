@@ -5,7 +5,7 @@
 **Run Python functions on any GPU provider through one API, using free compute first.**
 
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
-![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-lightgrey)
+![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-lightgrey)
 ![Status](https://img.shields.io/badge/status-alpha-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 

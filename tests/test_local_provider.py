@@ -50,6 +50,7 @@ def test_nonzero_exit_is_application_failure(provider):
     assert (status.state, status.failure, status.exit_code) == (JobState.FAILED, FailureKind.APPLICATION, 3)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
 def test_signal_death_is_infrastructure_failure(provider):
     _, status = run(submit_and_wait(provider, py("import os, signal; os.kill(os.getpid(), signal.SIGKILL)")))
     assert status.failure is FailureKind.INFRASTRUCTURE
@@ -75,6 +76,7 @@ def test_cancel(provider):
     assert status.state is JobState.CANCELLED
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 def test_lost_launcher_is_infrastructure_failure(provider):
     async def scenario():
         handle = await provider.submit(py("import time; time.sleep(30)"), "job-l")

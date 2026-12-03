@@ -103,6 +103,8 @@ Runs jobs on this machine.
 - **subprocess** (default): uses the current Python and environment. It can't install packages, so a job whose `pip_install` packages are missing fails before it starts. Code mounts and volumes go inside the job directory when their real paths can't be created; read them with `nc.resolve_path("/data")`.
 - **docker**: runs `python:<version>-slim`, installs packages on each run, and mounts code and volumes at their real paths.
 
+On Windows, mounts always go inside the job directory (a path like `/data` would otherwise land at `C:\data`), so use `nc.resolve_path` there too.
+
 A separate launcher process supervises each job. Status lives in files under the job directory, so `FunctionCall.from_id(...)` works from a new Python process. Source volume builds are kept in `<state_dir>/store`.
 
 | Option | Default | |
@@ -279,7 +281,7 @@ When a job runs alone on the account, neocompute records the rate Colab reports 
 
 **Needs a home.**
 
-**Setup**: install the CLI with `uv tool install google-colab-cli` (Python 3.12+, Linux or macOS). Then run `colab usage` once and finish the browser sign-in; it should show your balance. neocompute keeps its own CLI session state, separate from yours.
+**Setup**: install the CLI with `uv tool install google-colab-cli` (Python 3.12+, Linux or macOS; the CLI doesn't support Windows, so neither does this provider). Then run `colab usage` once and finish the browser sign-in; it should show your balance. neocompute keeps its own CLI session state, separate from yours.
 
 | Option | Default | |
 | --- | --- | --- |

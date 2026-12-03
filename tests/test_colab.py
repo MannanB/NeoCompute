@@ -35,6 +35,8 @@ from neocompute.providers.colab import (
 )
 from neocompute.storage import Storage
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Colab runtime runs POSIX shell scripts")
+
 app = nc.App("colab")
 SECRET = "s3cret-value"
 

@@ -39,6 +39,8 @@ def main() -> None:
         print(f"[neocompute] timeout after {timeout:g}s, stopping job", file=sys.stderr, flush=True)
         if on_timeout:
             subprocess.run(on_timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.name == "nt":  # terminate() would leave the job's own children running
+            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True)
         child.terminate()
         try:
             code = child.wait(timeout=10)
@@ -51,7 +53,7 @@ def main() -> None:
         json.dump({"exit_code": code, "timed_out": timed_out, "finished_at": time.time()}, f)
     os.replace(tmp, exit_file)
 
-    if timed_out:
+    if timed_out and os.name != "nt":
         # Kill anything the job left behind in our process group, including us.
         try:
             os.killpg(os.getpgid(0), signal.SIGKILL)

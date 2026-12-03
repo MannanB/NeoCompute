@@ -26,6 +26,8 @@ from neocompute.providers.lightning import LightningProvider
 from neocompute.providers.thunder import ThunderProvider
 from neocompute.storage import Storage
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the Lightning and Thunder fakes run POSIX shell scripts")
+
 app = nc.App("more")
 
 

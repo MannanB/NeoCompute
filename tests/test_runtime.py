@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import cloudpickle
 
@@ -95,10 +96,11 @@ def test_worker_bad_payload(tmp_path):
 
 def test_resolve_path(monkeypatch):
     monkeypatch.delenv(ENV_PATH_MAP, raising=False)
-    assert str(resolve_path("/data/x")) == "/data/x"
+    assert resolve_path("/data/x") == Path("/data/x")
     monkeypatch.setenv(ENV_PATH_MAP, '{"/data": "/tmp/vol", "/data/sub": "/tmp/sub", "/app": "/tmp/app"}')
-    assert str(resolve_path("/data/x/y.txt")) == "/tmp/vol/x/y.txt"
-    assert str(resolve_path("/data/sub/z")) == "/tmp/sub/z"
-    assert str(resolve_path("/data")) == "/tmp/vol"
-    assert str(resolve_path("/database")) == "/database"
-    assert str(resolve_path("/other")) == "/other"
+    assert resolve_path("/data/x/y.txt") == Path("/tmp/vol/x/y.txt")
+    assert resolve_path(Path("/data/x/y.txt")) == Path("/tmp/vol/x/y.txt")
+    assert resolve_path("/data/sub/z") == Path("/tmp/sub/z")
+    assert resolve_path("/data") == Path("/tmp/vol")
+    assert resolve_path("/database") == Path("/database")
+    assert resolve_path("/other") == Path("/other")

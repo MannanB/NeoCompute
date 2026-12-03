@@ -25,6 +25,8 @@ from neocompute.providers import get_provider, register_provider
 from neocompute.providers.gcp import MACHINES, GcpProvider, build_batch_job, price_from_catalog, task_script
 from neocompute.storage import Storage, open_storage
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Batch API runs POSIX shell scripts")
+
 app = nc.App("gcp")
 REGION = "us-central1"
 

@@ -116,7 +116,25 @@ def _python_path() -> list[str]:
     return seen
 
 
+_WINDOWS = os.name == "nt"
+
+
 def _pid_alive(pid: int) -> bool:
+    if _WINDOWS:  # os.kill(pid, 0) would send CTRL_C_EVENT on Windows
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: it exists
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -126,11 +144,24 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _signal_group(pid: int, sig: int) -> None:
+def _stop_group(pid: int, force: bool) -> None:
+    """Stop a launcher and everything it started: its session on POSIX, its process tree on Windows."""
+    if _WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", *(["/F"] if force else [])], capture_output=True)
+        return
     try:
-        os.killpg(pid, sig)
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+# Windows: a process group of its own (no Ctrl-C from your terminal) and a hidden console,
+# so jobs outlive the terminal and never open a window. POSIX: a new session.
+_DETACH: dict[str, Any] = (
+    {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+    if _WINDOWS
+    else {"start_new_session": True}
+)
 
 
 class LocalProvider(Provider):
@@ -302,7 +333,7 @@ class LocalProvider(Provider):
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                    **_DETACH,
                 )
         except OSError as exc:
             raise InfrastructureError(f"Could not start job: {exc}", job_id=job_id) from exc
@@ -412,6 +443,13 @@ class LocalProvider(Provider):
                 exit_code=code,
                 message=f"killed by signal {-code}",
             )
+        if _WINDOWS and code >= 0xC0000000:  # an NTSTATUS crash code (access violation, stack overflow, ...)
+            return JobStatus(
+                state=JobState.FAILED,
+                failure=FailureKind.INFRASTRUCTURE,
+                exit_code=code,
+                message=f"crashed with status {code:#x}",
+            )
         return JobStatus(state=JobState.FAILED, failure=FailureKind.APPLICATION, exit_code=code)
 
     async def status(self, handle: JobHandle) -> JobStatus:
@@ -456,13 +494,13 @@ class LocalProvider(Provider):
         job_dir = Path(handle.data["job_dir"])
         (job_dir / CANCEL_FILE).touch()
         pid = int(handle.data["pid"])
-        _signal_group(pid, signal.SIGTERM)
+        _stop_group(pid, force=False)
         for _ in range(50):
             if not self._alive(handle):
                 break
             await asyncio.sleep(0.1)
         else:
-            _signal_group(pid, signal.SIGKILL)
+            _stop_group(pid, force=True)
         if handle.data.get("mode") == "docker":
             await asyncio.to_thread(
                 subprocess.run,

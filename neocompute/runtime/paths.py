@@ -22,7 +22,7 @@ def resolve_path(path: str | os.PathLike[str]) -> Path:
     if not raw:
         return Path(path)
     mapping: dict[str, str] = json.loads(raw)
-    target = PurePosixPath(os.fspath(path))
+    target = PurePosixPath(os.fspath(path).replace("\\", "/"))  # Path("/data") is "\\data" on Windows
     best: tuple[PurePosixPath, str] | None = None
     for remote, local in mapping.items():
         remote_path = PurePosixPath(remote)

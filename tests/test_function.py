@@ -102,6 +102,7 @@ def test_unpicklable_result_is_application_error():
         unpicklable_result.remote()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
 def test_crash_is_infrastructure_error(isolated_state):
     with pytest.raises(nc.InfrastructureError) as info:
         crash.remote()

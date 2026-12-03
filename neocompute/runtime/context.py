@@ -106,8 +106,11 @@ class JobContext:
 
 
 def _usable_dir(target: Path, fallback: Path) -> Path:
-    """``target`` if it can be created empty and written, else ``fallback``. Existing files are never removed."""
-    for candidate in (target, fallback):
+    """``target`` if it can be created empty and written, else ``fallback``. Existing files are never removed.
+
+    On Windows a mount path like ``/data`` would land at the drive root (``C:\\data``), so the fallback is always used.
+    """
+    for candidate in (fallback,) if os.name == "nt" else (target, fallback):
         try:
             if candidate.exists() and any(candidate.iterdir()):
                 continue  # not ours to overwrite
