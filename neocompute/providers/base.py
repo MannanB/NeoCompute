@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from neocompute.core.job import JobHandle, JobStatus
@@ -18,6 +19,27 @@ from neocompute.errors import UnsupportedCapabilityError
 if TYPE_CHECKING:
     from neocompute.config import Config
     from neocompute.core.quota import QuotaPolicy
+
+
+@dataclass(frozen=True)
+class ProviderStore:
+    """Storage that belongs to a provider and outlives its jobs (e.g. a Modal Volume).
+
+    Source volumes are built once per provider and kept here, and writable
+    volumes live here when there is no home storage.
+    """
+
+    url: str
+    """Where jobs on the provider reach it: a path or an fsspec URL."""
+    options: dict[str, Any] = field(default_factory=dict)
+    secrets: dict[str, str] = field(default_factory=dict)
+    """Credentials jobs need to reach it (sent through the provider's secrets)."""
+    requirements: tuple[str, ...] = ()
+    local: bool = False
+    """``url`` is a path on the job's machine: builds are used in place."""
+    client_url: str | None = None
+    """How this machine reaches the same storage, if it can."""
+    client_options: dict[str, Any] = field(default_factory=dict)
 
 
 class Provider(ABC):
@@ -50,6 +72,10 @@ class Provider(ABC):
     async def live_usage(self) -> dict[str, float]:
         """Usage per quota name in the current window, if the provider reports it."""
         return {}
+
+    async def store(self) -> ProviderStore | None:
+        """The provider's own persistent storage, if it has one jobs can use."""
+        return None
 
     def validate(self, workload: Workload) -> None:
         """Raise ``UnsupportedCapabilityError`` if the workload needs an unsupported feature."""

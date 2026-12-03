@@ -1,213 +1,151 @@
+<div align="center">
+
 # neocompute
 
-Run decorated Python functions on any compute provider through one API,
-using free compute first and never spending money unless you allow it.
+**Run Python functions on any GPU provider through one API, using free compute first.**
+
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)
+![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-lightgrey)
+![Status](https://img.shields.io/badge/status-alpha-orange)
+
+[Quickstart](#quickstart) · [Providers](#providers) · [Python library](docs/lib.md) · [CLI](docs/cli.md) · [Dashboard](docs/dashboard.md) · [Provider guide](docs/providers.md)
+
+</div>
+
+---
+
+neocompute is a local-first Python library with a Modal-style API. Decorate a function, call `.remote()`, and it runs on Kaggle, Modal, Hugging Face Jobs, Lightning AI, Google Cloud, Colab, Thunder Compute or your own machine. The scheduler picks the cheapest provider that fits, drawing on free allowances and credits before anything that costs money. **It never spends money unless you turn that on.**
 
 ```python
 import neocompute as nc
 
 app = nc.App("research")
-image = nc.Image.python("3.12").pip_install("numpy").add_local_dir("./src", "/app/src")
-data = nc.Volume("research")
 
-@app.function(image=image, gpu=nc.GPU(count=1, min_vram=16), volumes={"/data": data}, timeout=3600)
-def train(config):
-    state = nc.checkpoint.load(default={"step": 0})   # resume after a failover
+@app.function(gpu="T4", timeout=1800)
+def train(lr: float) -> float:
+    import torch
     ...
+    return loss
 
-result = train.remote(config)        # run and wait
-call = train.spawn(config)           # submit, get a FunctionCall
-result = call.get()
-results = train.map(configs)         # parallel, results in input order
+print(train.remote(3e-4))          # runs on the best free GPU you have access to
 ```
 
-Every blocking method also has an async variant: `remote_async`,
-`spawn_async`, `map_async` and `FunctionCall.get_async`.
+## Why neocompute
+
+- **Free first.** Offers are ranked free → free allowance → free credit → paid. With `free_only` (the default), paid offers and offers whose price is unknown are never used, and a job runs only if the allowance covers its **entire** timeout.
+- **One API, many providers.** The same function runs locally, on a Kaggle kernel, a Modal container or a Cloud Batch VM. Each provider states what it can't do, and the scheduler routes around it instead of quietly doing something different.
+- **Failover.** If a machine dies or a job vanishes, the call is resubmitted to the next best offer. Your code resumes from its last `nc.checkpoint`. Errors in your own code are never retried.
+- **Volumes that follow the job.** Datasets and models are built where the job runs (from Hugging Face, a URL, a local folder or a function). Writable volumes are shared through storage you own (`s3://`, `gs://` or `hf://buckets/`).
+- **Your machine is the control plane.** Job history lives in local SQLite. There's no server to run and no account to create: a CLI and a local dashboard show every job, attempt, quota and volume.
+
+## Quickstart
+
+**1. Install**
 
 ```bash
-neocompute dashboard        # or: ncpt dashboard, nc dashboard
+pip install neocompute                       # core + local provider, CLI and dashboard
+pip install 'neocompute[kaggle,modal]'       # add the providers you use (or [all])
 ```
 
-## Install
+**2. Log in to a provider or two**
 
 ```bash
-pip install neocompute                                # local provider, CLI, dashboard
-pip install 'neocompute[kaggle,modal,huggingface,lightning,gcp,s3]'   # provider SDKs as needed
-pip install 'neocompute[all]'
+nc login                  # see every provider and whether you're logged in
+nc login kaggle           # paste your API token when asked
+modal token new           # Modal, Google Cloud and Colab use their own sign-in
 ```
 
-Python 3.10 or newer, on Linux or macOS. Installing adds three identical
-commands: `neocompute`, `ncpt` and `nc`. (`nc` is also netcat on many
-systems; whichever is first on your `PATH` wins, so use `ncpt` if that
-matters.)
+**3. Let neocompute choose**
 
-From a checkout: `pip install .`, or `python -m build` to produce a wheel
-and an sdist in `dist/`.
+```bash
+nc config init            # writes ~/.neocompute/config.toml
+```
 
-## Status
+```toml
+# ~/.neocompute/config.toml
+provider = "auto"
+auto_providers = ["local", "kaggle", "modal"]
+free_only = true
+```
 
-| Step | State |
-| --- | --- |
-| 1. Core abstractions, local provider, function execution | done |
-| 2. Worker runtime, serialization, remote artifact storage | done |
-| 3. Modal, Hugging Face Jobs, Kaggle adapters | done; tested against fake SDK clients |
-| 4. Resource matching, quota tracking, automatic scheduling | done |
-| 5. Volumes across providers, checkpointing, failover | done |
-| 6. Lightning AI and Thunder Compute adapters, Colab investigation, CLI, docs, integration tests | done; new adapters tested against fakes |
-| 7. Dashboard | done |
-| 8. Google Cloud (Batch) adapter, spending trial credit | done; tested against a fake API |
-
-The remote adapters are written against each provider's current SDK or API
-and tested with fakes that run the real generated scripts. They have not yet
-run against live accounts. `tests/integration` runs them for real when you
-opt in (see Development).
-
-## Configuration
+**4. Run something**
 
 ```python
-nc.configure(
-    provider="auto",           # or a provider name; apps and functions can override it
-    auto_providers=["local", "kaggle", "modal"],  # candidates for "auto", in preference order
-    free_only=True,            # never spend money (see below)
-    state_dir="~/.neocompute", # SQLite job store and local job data
-    storage="s3://bucket/neocompute",  # where volumes, checkpoints and remote job files go
-    max_attempts=3,            # failover after infrastructure failures
-    providers={
-        "kaggle": {"gpu_hours_per_week": 30},
-        "modal": {"monthly_credits_usd": 30},
-    },
-)
+import neocompute as nc
 
-nc.plan(provider="auto", gpu=1, timeout=1800).explain()  # where would this run, and why not elsewhere
-nc.quotas()                                               # free allowances left
+app = nc.App("hello")
+image = nc.Image.python().pip_install("numpy")
+
+@app.function(image=image, gpu=1, timeout=900)
+def matmul(n: int) -> float:
+    import numpy as np
+    a = np.random.rand(n, n)
+    return float((a @ a).sum())
+
+if __name__ == "__main__":
+    print(matmul.remote(2048))                 # run and wait
+    call = matmul.spawn(4096)                  # submit, come back later
+    print(call.get())
+    print(matmul.map([256, 512, 1024]))        # in parallel, results in order
 ```
 
-The same keys can go in `~/.neocompute/config.toml`, which the CLI and the
-dashboard read too (`neocompute config init` writes a template). The
-environment variables `NEOCOMPUTE_PROVIDER`, `NEOCOMPUTE_FREE_ONLY`,
-`NEOCOMPUTE_STATE_DIR` and `NEOCOMPUTE_STORAGE` override the file, and
-`configure` overrides both.
-
-### Automatic scheduling and `free_only`
-
-Offers that meet the requirements are ranked by tier, then by smallest
-sufficient hardware, then by price, then by provider order:
-
-1. **free**: costs nothing (local);
-2. **free quota**: costs nothing but uses an allowance (Kaggle GPU hours);
-3. **credits**: list price, covered by free credit (Modal's monthly credit);
-4. **paid**: costs money, or the cost is unknown. Never used when `free_only` is on.
-
-An allowance must have room for the job's **full timeout**. Running jobs
-hold that much in reserve until they finish, and then only their real
-runtime is charged. If a submission fails, or a provider cannot run the
-workload, the next candidate is tried. When every candidate is at its
-concurrency limit, `spawn` waits for a slot.
-
-### Providers
-
-| Provider | Free compute | Notes |
-| --- | --- | --- |
-| `local` | CPU, plus any local GPU | subprocess or Docker |
-| `kaggle` | CPU; about 30 GPU-hours/week on 2× T4 | no cancel, no secrets, Python fixed at Kaggle's version |
-| `modal` | $30/month credit (Starter) | live prices and usage from the billing API |
-| `huggingface` | none; needs a credit balance | set `monthly_credits_usd` to use plan credits |
-| `lightning` | monthly free credit | set `monthly_credits_usd`; needs remote storage |
-| `gcp` | trial credit (about $300 / 90 days) | Cloud Batch; GPUs need an upgraded account and quota; set `credit_usd`, `credit_as_of`, `credit_expires` |
-| `thunder` | none (paid per hour) | one VM per job, deleted when it ends; needs `prices` and `free_only=False` |
-| `colab` | investigated, **not supported** | Colab's terms forbid remote workers on free runtimes |
-
-Details, limits and options for each: [docs/providers.md](docs/providers.md).
-
-## Volumes, checkpoints and failover
-
-- **Volumes** are snapshot directories in `Config.storage`. A job
-  downloads the latest snapshot and uploads a new version when it returns.
-  One job writes a volume at a time; read-only mounts run in parallel.
-- **Checkpoints** (`nc.checkpoint.save/load`) belong to the call, so an
-  attempt after a failover resumes where the last one saved.
-- **Failover**: after an infrastructure failure (crash, lost machine, no
-  result), the call is resubmitted to the next best offer that has not
-  failed it, up to `max_attempts`. Application errors are not retried.
-
-See [docs/volumes-checkpoints-failover.md](docs/volumes-checkpoints-failover.md).
-
-## Command line and dashboard
+**5. Watch it**
 
 ```bash
-neocompute jobs                       # recent jobs
-neocompute status call-…              # one call and all its attempts
-neocompute logs -f job-…              # follow output
-neocompute quotas                     # free allowances left
-neocompute plan --gpu T4 --timeout 1800
-neocompute providers --offers
-neocompute volumes list
-neocompute cleanup --older-than 7
-neocompute dashboard                  # local web dashboard
+nc plan --gpu 1 --timeout 900   # where it would run, and why not elsewhere
+nc jobs                         # recent jobs
+nc logs -f job-…                # follow output
+nc dashboard                    # everything in the browser
 ```
 
-The dashboard is a local page (127.0.0.1, token-protected) with job
-history, live output, failover attempts, quota meters, providers and
-volumes. See [docs/cli-and-dashboard.md](docs/cli-and-dashboard.md).
+`nc` is also netcat on many systems. The same CLI is installed as `neocompute` and `ncpt`.
 
-## How it works
+## Providers
 
-1. The call is serialized with cloudpickle. Functions and classes from your
-   own modules are pickled by value, so the remote side doesn't need your
-   source tree. The remote Python minor version must match yours.
-2. It becomes a `Workload`, a command (`python -m neocompute.runtime.worker`)
-   plus input files, environment, mounts, volumes and a `ResourceSpec`.
-3. The scheduler checks the provider's `ComputeOffer`s against the
-   requirements and the free-only policy, and checks its `Capabilities`.
-   It records the job in SQLite before submitting it.
-4. The provider runs the workload and returns a serializable `JobHandle`.
-5. The worker syncs volumes, runs the function and writes `result.pkl`.
-   The client reads it back and returns the value or re-raises the
-   original exception.
+| Provider | Free compute | GPUs | Cancel | Volumes kept between jobs | Writable volumes and checkpoints | Login |
+| --- | --- | --- | --- | --- | --- | --- |
+| `local` | your machine | whatever it has | ✅ | ✅ | ✅ | none |
+| `kaggle` | CPU; ~30 GPU-h/week | 2× T4 | ❌ | ❌ rebuilt each job | ❌ | `nc login kaggle` |
+| `modal` | $30/month credit | T4 to B200 | ✅ | ✅ Modal Volume | ✅ | `modal token new` |
+| `huggingface` | plan credits (if set) | HF Jobs flavors | ✅ | ✅ your HF bucket | ✅ | `nc login huggingface` |
+| `lightning` | monthly credit | T4, L4, L40S, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `nc login lightning` |
+| `gcp` | ~$300 trial credit | T4, L4, A100 (paid account) | ✅ | ✅ if the home is `gs://` | needs a home | `gcloud auth application-default login` |
+| `colab` | none: your compute units | T4, L4, G4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `colab usage` (browser sign-in) |
+| `thunder` | none: paid hourly | T4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `nc login thunder` |
 
-Remote providers receive a **job bundle**: `payload.pkl`, a
-`manifest.json` (environment variables and code mounts), a `context.json`
-(call id, attempt, volumes, checkpoint location) and one deterministic
-archive per code mount. Modal receives it as call arguments, Kaggle inlined
-in the generated script, and the others through storage. A small bootstrap
-script checks the Python version, installs missing requirements, puts the
-neocompute runtime zip on `sys.path` and runs the worker. Storage is any
-fsspec URL: a local path, `s3://` (any S3-compatible service) or
-`hf://buckets/...`.
+`remote`, `spawn`, `map`, failover, logs and `nc.plan` work everywhere. A *home* is storage you own (`Config.home`) that carries writable volumes, checkpoints and job files. Lightning, GCP, Colab and Thunder need one to run at all. Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
 
-### Failure types
+## How it decides where to run
 
-| What happened | Raised | Failover? |
-| --- | --- | --- |
-| Your function raised | the same exception, with the remote traceback attached as a note | no |
-| Process crashed or killed, no result written, or environment setup failed | `InfrastructureError` | yes |
-| Timeout exceeded | `FunctionTimeoutError` | no |
-| Cancelled | `JobCancelledError` | no |
-| Volume changed in storage while the job ran | `VolumeConflictError` | no |
+1. Each provider lists **offers**: hardware, price per hour, and the allowance it draws from.
+2. Offers that can't meet the request (GPU type and count, VRAM, CPU, memory, timeout, required capabilities) are dropped.
+3. The rest are ranked by **cost tier**, then by the smallest hardware that fits, then by whether the provider already holds the job's data, then by price and your provider order.
+4. With `free_only`, the paid tier is excluded and **unknown prices count as paid**. An allowance must cover the job's full timeout, and running jobs hold their share in reserve.
 
-### Local provider
+`nc plan` and `nc.plan(...).explain()` print the ranking and the reason each rejected offer was turned down.
 
-- **subprocess** (the default) uses the current interpreter and
-  environment. It can't install packages, so it fails early if
-  `pip_install` packages are missing. Code mounts and volumes go inside the
-  job directory when their paths can't be created; read them through
-  `nc.resolve_path("/data/...")`, which returns the path unchanged on
-  container providers.
-- **docker** runs `python:<version>-slim`, installs packages on each run,
-  and mounts code and volumes at their real paths.
+## Documentation
 
-Jobs are supervised by a separate launcher process, so
-`FunctionCall.from_id(...)` works from a new Python process.
+| | |
+| --- | --- |
+| [Python library](docs/lib.md) | `App`, functions, `Image`, `Volume`, checkpoints, failover, configuration, errors |
+| [Providers](docs/providers.md) | each provider in depth: capabilities, costs, limits, options and how to log in |
+| [CLI](docs/cli.md) | every `nc` command |
+| [Dashboard](docs/dashboard.md) | the local web dashboard |
+
+## Project status
+
+Alpha. The local provider is fully tested. The remote adapters are written against each provider's current SDK or API and tested with fakes that run the real generated job scripts, but most have not yet run against live accounts. Opt-in integration tests run them for real (see [Development](#development)). APIs may change before 1.0.
 
 ## Development
 
 ```bash
+git clone https://github.com/MannanB/NeoCompute && cd NeoCompute
 uv venv && uv pip install -e '.[dev]'
-.venv/bin/python -m pytest                     # unit tests; never touch real accounts
+.venv/bin/python -m pytest                    # unit tests; never touch real accounts
 ```
 
-Live tests against your own accounts are opt-in and keep `free_only` on
-(a provider without free room is skipped, never billed):
+Live tests use your own accounts and keep `free_only` on. A provider without free room is skipped, never billed:
 
 ```bash
 NEOCOMPUTE_INTEGRATION=1 NEOCOMPUTE_INTEGRATION_PROVIDERS=local,kaggle,modal \
@@ -215,4 +153,8 @@ NEOCOMPUTE_INTEGRATION_STORAGE=s3://bucket/prefix \
 .venv/bin/python -m pytest tests/integration -v
 ```
 
-No license has been chosen yet; add one before publishing the package.
+New providers subclass `neocompute.providers.base.Provider`; see [docs/providers.md](docs/providers.md#writing-a-provider).
+
+## License
+
+No license has been chosen yet. Until one is added, all rights are reserved.

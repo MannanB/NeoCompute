@@ -176,7 +176,7 @@ class ThunderProvider(Provider):
     @classmethod
     def availability(cls, options: dict[str, Any]) -> str | None:
         if not (options.get("token") or os.environ.get("TNR_API_TOKEN") or _token_from_disk()):
-            return "no credentials (run `tnr login` or set TNR_API_TOKEN)"
+            return "no credentials (run `nc login thunder` or set TNR_API_TOKEN)"
         if options.get("ssh") is None and not shutil.which(options.get("ssh_binary", "ssh")):
             return "ssh not found"
         return None

@@ -31,7 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ENV_CONFIG = "NEOCOMPUTE_CONFIG"
 _ENV_KEYS = {
@@ -39,6 +39,7 @@ _ENV_KEYS = {
     "free_only": "NEOCOMPUTE_FREE_ONLY",
     "state_dir": "NEOCOMPUTE_STATE_DIR",
     "storage": "NEOCOMPUTE_STORAGE",
+    "home": "NEOCOMPUTE_HOME",
 }
 
 
@@ -93,9 +94,12 @@ class Config(BaseModel):
     providers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     """Provider-specific options, keyed by provider name."""
 
-    storage: str | None = Field(default_factory=lambda: os.environ.get("NEOCOMPUTE_STORAGE"))
-    """Storage URL for job bundles and artifacts (``s3://...``, ``hf://buckets/...``). Providers that
-    need remote storage fall back to their own default (for Hugging Face, a private bucket)."""
+    storage: str | None = Field(
+        default_factory=lambda: os.environ.get("NEOCOMPUTE_HOME") or os.environ.get("NEOCOMPUTE_STORAGE")
+    )
+    """Your home storage (``hf://buckets/...``, ``gs://...``, ``s3://...``), also settable as ``home``.
+    It holds writable volumes shared by every provider, checkpoints that survive a change of provider,
+    and job bundles for providers that need somewhere to fetch them from."""
 
     storage_options: dict[str, Any] = Field(default_factory=dict)
     """fsspec options for ``storage``, e.g. ``{"endpoint_url": ...}`` for S3-compatible services."""
@@ -109,6 +113,20 @@ class Config(BaseModel):
 
     keep_checkpoints: bool = False
     """Keep a call's checkpoints after it succeeds (they are always kept after a failure)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _home_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "home" in data:
+            data = dict(data)
+            home = data.pop("home")
+            if home is not None or "storage" not in data:
+                data["storage"] = home
+        return data
+
+    @property
+    def home(self) -> str | None:
+        return self.storage
 
     @field_validator("state_dir")
     @classmethod

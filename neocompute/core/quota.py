@@ -54,6 +54,9 @@ class QuotaPolicy(BaseModel):
     expires_at: datetime | None = None
     """The allowance ends here (e.g. trial credit). After it, nothing is left; jobs that could
     still run then are not covered."""
+    hard: bool = False
+    """The allowance is the only way to pay: a job it cannot cover is rejected even with
+    ``free_only`` off, instead of counting as paid (e.g. Colab compute units)."""
 
     def window_start(self, now: datetime | None = None) -> datetime | None:
         now = now or _utcnow()

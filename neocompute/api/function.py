@@ -18,7 +18,7 @@ from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.resources import ResourceSpec
 from neocompute.core.scheduler import get_scheduler
 from neocompute.core.state import StateStore
-from neocompute.core.workload import VolumeMount, Workload, python_function_workload
+from neocompute.core.workload import Workload, python_function_workload
 from neocompute.errors import (
     FunctionTimeoutError,
     InfrastructureError,
@@ -196,10 +196,17 @@ class FunctionCall(Generic[R]):
 
     async def _finish(self, outcome: tuple[bool, Any]) -> None:
         _call_file(self.call_id).unlink(missing_ok=True)
-        if outcome[0] and self._checkpointed and not get_config().keep_checkpoints:
+        config = get_config()
+        if outcome[0] and self._workload is not None:
+            keys = jobcontext.volume_keys(self._workload, config)
             try:
-                storage = jobcontext.shared_storage(get_config())
-                await storage.delete_prefix(f"checkpoints/{self.call_id}")
+                if keys and await self._provider.store() is not None:
+                    self._store.record_volume_copies(keys, self._provider.name)
+            except Exception as exc:
+                log.debug("Could not record volumes kept by %s: %s", self._provider.name, exc)
+        if outcome[0] and self._checkpointed and not config.keep_checkpoints:
+            try:
+                await jobcontext.delete_checkpoints(config, self._provider, self.call_id)
             except Exception as exc:
                 log.debug("Could not delete checkpoints of %s: %s", self.call_id, exc)
 
@@ -312,9 +319,7 @@ class Function(Generic[P, R]):
         self.app = app
         self.image = image or Image.python()
         self.resources = resources or ResourceSpec()
-        self.volumes = tuple(
-            VolumeMount(name=v.name, target=path, read_only=v.is_read_only) for path, v in (volumes or {}).items()
-        )
+        self.volumes: dict[str, Volume] = dict(volumes or {})
         self._max_attempts = max_attempts
         self.env = {k: str(v) for k, v in (env or {}).items()}
         self._provider = provider
@@ -350,7 +355,7 @@ class Function(Generic[P, R]):
             kwargs=kwargs,
             resources=self.resources,
             image=self.image.spec,
-            volumes=self.volumes,
+            volumes=tuple(volume._mount(path) for path, volume in self.volumes.items()),
             env=self.env,
         )
 

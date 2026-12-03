@@ -1,214 +1,343 @@
 # Providers
 
-`neocompute providers` shows which providers are usable on this machine and,
-if not, why. `neocompute providers --offers` also lists their hardware and
-prices.
+A provider is somewhere neocompute can run a job. Each one describes its **offers** (hardware, price, which allowance it draws from) and its **capabilities** (GPU, custom images, volumes, secrets, cancel, logs, maximum timeout). The scheduler matches a job against both. If a job needs something a provider can't do, the provider is skipped, with the reason shown in `nc plan`. It never quietly does something different.
 
-| Provider | Free compute | Usage known from | Cancel | Volumes / checkpoints | Install |
-| --- | --- | --- | --- | --- | --- |
-| `local` | CPU, plus any local GPU | n/a | yes | yes, always | built in |
-| `kaggle` | CPU; about 30 GPU-hours a week on 2× T4 | local tracking, rolling 7 days | **no** | **no** (no secrets) | `neocompute[kaggle]` |
-| `modal` | $30/month credit (Starter plan) | live billing summary | yes | with remote storage | `neocompute[modal]` |
-| `huggingface` | none; needs a credit balance | local tracking, if `monthly_credits_usd` is set | yes | with remote storage | `neocompute[huggingface]` |
-| `lightning` | monthly free credit (set `monthly_credits_usd`) | local tracking | yes | with remote storage | `neocompute[lightning]` |
-| `gcp` | trial credit (about $300, 90 days); GPUs only after upgrading | local tracking (set `credit_usd`) | yes | with remote storage (`gs://` works) | `neocompute[gcp]` |
-| `thunder` | none: paid per hour | n/a | yes (deletes the instance) | with remote storage | built in (HTTP + `ssh`) |
-| `colab` | not supported | – | – | – | – |
+```bash
+nc providers            # usable here? if not, why
+nc providers --offers   # plus hardware and prices
+nc login                # credentials for each provider
+```
 
-"With remote storage" means `Config.storage` is an `s3://` or
-`hf://buckets/...` URL that jobs can reach (`gs://` too, but only for
-`gcp` jobs). Remote job files for Lightning, GCP and Thunder also go
-through it, so those need it to run at all.
+## Contents
+
+- [At a glance](#at-a-glance)
+- [How costs are decided](#how-costs-are-decided)
+- [Logging in](#logging-in)
+- [Home storage](#home-storage)
+- Providers: [local](#local) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder)
+- [Not yet supported](#not-yet-supported)
+- [Writing a provider](#writing-a-provider)
+
+## At a glance
+
+| | local | kaggle | modal | huggingface | lightning | gcp | colab | thunder |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Free compute** | yes | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — |
+| **Cost tier** | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid |
+| **GPUs** | local | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 |
+| **`Image.pip_install`** | Docker mode | yes (needs internet) | yes | yes | yes | yes | yes | yes |
+| **Python version** | this interpreter (any in Docker) | fixed by Kaggle | any | any | any | any | any | any |
+| **Code mounts** | yes | yes (inlined) | yes | yes | yes | yes | yes | yes |
+| **Source volumes** | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt |
+| **Writable volumes / checkpoints** | yes | **no** | yes | yes | with a home | with a home | with a home | with a home |
+| **Secrets** | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes |
+| **Cancel** | yes | **no** | yes | yes | yes | yes | yes | yes |
+| **Logs** | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Max timeout** | none | 12 h | 24 h | none | none | 7 days | 24 h | none |
+| **Needs a home** | no | no | no | no | **yes** | **yes** | **yes** | **yes** |
+| **Usage known from** | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — |
+| **Install** | built in | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) |
+
+"Kept" means the provider has storage of its own: a source volume built there is reused by later jobs on that provider. "Rebuilt" means it's built again in every job.
 
 ## How costs are decided
 
-Every offer has a price per hour, or `None` when the price is unknown.
-With `free_only` on (the default), only these can run:
+Every offer has a price per hour, or no price when it's unknown. Each offer falls into a tier:
 
-- offers that cost nothing (local);
-- offers that cost nothing but draw on a free allowance (Kaggle GPU hours),
-  if the allowance has room for the job's **full timeout**;
-- offers with a list price covered by a free credit (Modal, Lightning,
-  Hugging Face with `monthly_credits_usd`), if the remaining credit
-  covers the full timeout at that price;
-- offers paid from a credit that expires (GCP), only if the job's timeout
-  ends before the credit expires.
+1. **free**: costs nothing (local).
+2. **free quota**: costs nothing, but uses an allowance (Kaggle GPU hours).
+3. **credits**: has a list price that a free credit covers (Modal's monthly credit, GCP trial credit, Lightning or HF plan credits).
+4. **paid**: costs money, or the price is unknown.
 
-An unknown price is never treated as free, including against a credit
-balance. Thunder Compute has no price API, so its offers need the `prices`
-option and are always paid.
+With `free_only = true` (the default):
+
+- **Paid offers never run, and unknown prices count as paid.** This applies even against a credit balance.
+- **An allowance must cover the job's full timeout**, not just its expected runtime. While a job runs, that amount is held in reserve. When the job ends, only the real runtime is charged.
+- **A credit that expires** (GCP trial) must also outlast the timeout.
+
+Colab is the exception: its allowance is *hard*. A job runs only if the compute unit balance covers it, even with `free_only` off, because Colab must never drop to the free tier mid-job (see [colab](#colab)).
+
+Allowances that the provider doesn't report are tracked locally from the jobs neocompute ran. `nc quotas` shows them and says which numbers come from the provider and which from local tracking.
+
+## Logging in
+
+`nc login PROVIDER` asks for what's needed and saves it where the provider's own SDK looks, so the provider's own CLI sees it too. `nc.login(provider, **values)` does the same from Python ([library docs](lib.md#logging-in)). Every file is written with mode 0600.
+
+| Provider | `nc login` asks for | Python | Saved to | Also read from |
+| --- | --- | --- | --- | --- |
+| `local` | nothing | — | — | — |
+| `kaggle` | API token, or the contents of `kaggle.json` | `token=` or `username=, key=` | `~/.kaggle/access_token` or `~/.kaggle/kaggle.json` | `KAGGLE_API_TOKEN`, `KAGGLE_USERNAME` + `KAGGLE_KEY`, `$KAGGLE_CONFIG_DIR` |
+| `huggingface` | access token (checked with the Hub first) | `token=` | `huggingface_hub`'s token file | `HF_TOKEN`, `hf auth login` |
+| `lightning` | service-account API key (`lit_sa_…`) | `api_key=` | `~/.neocompute/credentials.json`* | `LIGHTNING_API_KEY`, `lightning login` |
+| `thunder` | API token | `token=` | `~/.thunder/token` | `TNR_API_TOKEN`, `tnr login`, the `token` option |
+| `modal` | — run `modal token new` | — | `~/.modal.toml` | `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET` |
+| `gcp` | — run `gcloud auth application-default login` | — | gcloud's ADC file | `GOOGLE_APPLICATION_CREDENTIALS` |
+| `colab` | — run `colab usage` once and sign in | — | the Colab CLI's own store | `auth` option (`oauth2` or `adc`) |
+
+\* Lightning's SDK reads API keys only from the environment. neocompute keeps the key in its state directory and sets `LIGHTNING_API_KEY` when it uses Lightning. A key or token already in your environment wins.
+
+## Home storage
+
+Some providers can't hand files back to your machine directly, and writable data must be shared between providers. Both go through your **home**: storage you own, set as `home` in the config.
+
+```toml
+home = "hf://buckets/me/neocompute"   # Hugging Face bucket
+# home = "s3://my-bucket/neocompute"  # any S3-compatible service (pip install 'neocompute[s3]')
+# home = "gs://my-bucket/neocompute"  # Google Cloud Storage; only gcp and local jobs can reach it
+```
+
+The home holds:
+
+- writable volumes
+- checkpoints, so a failover to any provider can resume
+- job bundles for providers that fetch their files from storage (Lightning, GCP, Colab, Thunder)
+
+Its credentials go to a job only as a secret, or as environment variables on providers that have no secrets (stated below).
+
+---
 
 ## local
 
-Runs jobs on this machine as subprocesses (default) or in Docker
-(`mode = "docker"`). Subprocess mode uses the current Python environment
-and fails early if an image's `pip_install` packages are missing. Docker
-mode installs them in `python:<version>-slim` on every run.
+Runs jobs on this machine.
 
-Options: `mode`, `python`, `max_concurrency`, `docker_image`, `root`.
+- **subprocess** (default): uses the current Python and environment. It can't install packages, so a job whose `pip_install` packages are missing fails before it starts. Code mounts and volumes go inside the job directory when their real paths can't be created; read them with `nc.resolve_path("/data")`.
+- **docker**: runs `python:<version>-slim`, installs packages on each run, and mounts code and volumes at their real paths.
+
+A separate launcher process supervises each job. Status lives in files under the job directory, so `FunctionCall.from_id(...)` works from a new Python process. Source volume builds are kept in `<state_dir>/store`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `mode` | `"subprocess"` | or `"docker"` |
+| `python` | current interpreter | subprocess mode |
+| `docker_image` | `python:<version>-slim` | docker mode |
+| `max_concurrency` | CPU count | |
+| `root` | `<state_dir>/local` | job directories |
 
 ## kaggle
 
-Each job becomes a private script kernel `neocompute-<job_id>` with
-everything inlined (payload, runtime, code mounts); the result comes back
-as kernel output.
+Free CPU sessions and a weekly GPU allowance (about 30 hours on 2× T4). Each job becomes a private script kernel, `neocompute-<job_id>`, with everything inlined: payload, runtime and code mounts. The result comes back as kernel output.
 
-- Kaggle's Python version is fixed. Pickled functions need the same minor
-  version on both sides, so `python_version` (default `"3.12"`) must match
-  your client, or the job is rejected before it is pushed.
-- There is no cancel: the public API cancels by session id, which a push
-  does not return. `neocompute cleanup <job>` deletes the kernel.
-- No secrets, so no access to private storage: volumes and checkpoints are
-  off on Kaggle.
-- The GPU allowance is not in the API. neocompute counts its own jobs over
-  a rolling 7 days; lower `gpu_hours_per_week` if you also use Kaggle GPUs
-  by hand.
-- Installing packages needs a phone-verified account (internet access).
+**Limits**
+- **Python is fixed by Kaggle.** Pickled functions need the same minor version on both sides, so `python_version` (default `"3.12"`) must match yours, or the job is rejected before it's pushed.
+- **No cancel.** Kaggle's API cancels by session id, and a push doesn't return one. `nc cleanup` deletes the kernel.
+- **No secrets**, so there's no way to give a job storage credentials. Writable volumes and checkpoints are off on Kaggle. Source volumes work, and are rebuilt each job.
+- **The GPU allowance isn't in the API.** neocompute counts its own jobs over a rolling 7 days, which never undercounts against Kaggle's weekly reset. Lower `gpu_hours_per_week` if you also use Kaggle GPUs by hand.
+- Installing packages needs internet access, which Kaggle gives only to phone-verified accounts.
+- The generated script is capped at 1 MB, so large arguments or code mounts are rejected.
 
-Credentials: `~/.kaggle/kaggle.json` or `KAGGLE_USERNAME`/`KAGGLE_KEY`.
+**Login**: `nc login kaggle`, then paste a token from <https://www.kaggle.com/settings/api>.
+
+| Option | Default |
+| --- | --- |
+| `python_version` | `"3.12"` |
+| `gpu_hours_per_week` | `30` |
+| `max_concurrency` | `2` |
+| `enable_internet` | `true` |
+| `accelerator` | `"NvidiaTeslaT4"` |
+| `gpu_count` | `2` |
+| `max_session_hours` | `12` |
+| `max_script_bytes` | `1000000` |
 
 ## modal
 
-One small app is deployed per distinct environment (Python, packages,
-GPU, resources, secrets), named `neocompute-<hash>`; deployed apps scale
-to zero. Prices come from the workspace's live billing rates and usage from
-its billing summary, so the free credit is tracked live. Billing data lags,
-so jobs that finished in the last few hours count twice rather than not
-at all.
+Serverless containers with a wide range of GPUs. For each distinct environment (Python, packages, GPU, CPU, memory, timeout, secrets), neocompute deploys one small app, `neocompute-<hash>`. Each call spawns its function. Deployed apps scale to zero, so idle ones cost nothing, and the call id makes jobs reattachable from any process.
 
-Options: `monthly_credits_usd` (30), `environment`, `max_concurrency`, `app_prefix`.
+**Costs**
+- Prices come from your workspace's live billing rates.
+- The monthly free credit ($30 on Starter) is the allowance, and usage comes from the workspace billing summary.
+- Billing data lags, so recently finished jobs are counted twice rather than not at all.
+- If anything was billed this month, the credit is treated as used up.
+
+**Storage**: source volume builds are kept in a Modal Volume named `neocompute-store`. Without a home, writable volumes and checkpoints live there too.
+
+GPUs: T4, L4, A10G, A100-40GB, A100-80GB, L40S, H100, H200, B200 and RTX-PRO-6000, 1 to 8 per container (A10G up to 4).
+
+**Login**: run `modal token new`. `nc login modal` only tells you this.
+
+| Option | Default | |
+| --- | --- | --- |
+| `monthly_credits_usd` | `30` | your plan's included credit |
+| `environment` | default | Modal environment |
+| `max_concurrency` | `10` | Starter plan GPU concurrency |
+| `app_prefix` | `"neocompute"` | |
 
 ## huggingface
 
-Hugging Face Jobs run `python:<version>` with the bootstrap script,
-billed per minute on the chosen hardware flavor. There is no free tier;
-set `monthly_credits_usd` to your plan's included credit to use it with
-`free_only`. Job files go through `Config.storage`, or else a private
-bucket `<you>/neocompute`.
+Hugging Face Jobs run `python:<version>` on a chosen hardware flavor, billed per minute. There's no free tier: the Hub needs a positive credit balance. The monthly compute credits of PRO, Team and Enterprise plans count toward it. Set `monthly_credits_usd` to your plan's credit so jobs can run under `free_only`. Without it, every offer is paid. The balance isn't reported by the Hub, so it's tracked locally.
 
-Options: `namespace`, `image`, `monthly_credits_usd` (0), `max_concurrency`, `token`.
+Job files go through your home if it's reachable, otherwise through a private bucket, `<namespace>/neocompute`. That bucket also keeps source volume builds, under `store/`. Your HF token reaches the job as an encrypted job secret.
+
+**Login**: `nc login huggingface`, then paste a token from <https://huggingface.co/settings/tokens>. Use a write token, because it creates the bucket and jobs.
+
+| Option | Default |
+| --- | --- |
+| `namespace` | your user |
+| `image` | `python:<version>` |
+| `monthly_credits_usd` | `0` |
+| `max_concurrency` | `8` |
+| `token` | the saved token |
 
 ## lightning
 
-Lightning AI jobs (`lightning_sdk.Job.run`) on machines such as `CPU`,
-`T4`, `L4`, `L40S`, `A100` and `H100`. Prices come from your teamspace's
-machine list. Lightning gives free monthly credits, but the SDK does not
-report a personal teamspace's balance, so set `monthly_credits_usd`;
-neocompute tracks spending against it locally.
+Lightning AI Jobs on CPU, T4, L4, L40S, A100 or H100 machines. Prices come from your teamspace's machine list. Lightning gives free monthly credits, but the SDK doesn't report a personal teamspace's balance. Set `monthly_credits_usd`, and neocompute tracks spending against it. With the default of 0, every offer is paid.
 
-- There are no per-job secrets on Lightning, so storage credentials are
-  passed as job environment variables, which your teamspace can see.
-- The SDK reports no exit code; the hard time limit is a `timeout`
-  wrapper, and a timeout is recognised from the run time.
-- CPU and memory sizes per machine are approximate (the SDK reports only
-  the accelerator count).
+**Needs a home** (`s3://` or `hf://buckets/`): job files travel through it.
 
-Options: `teamspace`, `monthly_credits_usd` (0), `machines`, `interruptible`, `max_concurrency`.
-Credentials: `lightning login`, or `LIGHTNING_API_KEY` and `LIGHTNING_USER_ID`.
+**Limits**
+- **No per-job secrets.** Storage credentials are passed as job environment variables, which members of your teamspace can see.
+- **No exit code.** The time limit is a `timeout` wrapper, and a timeout is recognised from the run time.
+- CPU and memory sizes per machine are approximate.
+- Lightning's own retries are turned off; neocompute does the failover.
+
+**Login**: `nc login lightning`, then paste a service-account key (`lit_sa_…`). Or run `lightning login` to sign in with a browser.
+
+| Option | Default | |
+| --- | --- | --- |
+| `teamspace` | your default | `owner/name` |
+| `monthly_credits_usd` | `0` | |
+| `machines` | `CPU, T4, L4, L40S, A100, H100` | |
+| `interruptible` | `false` | cheaper, may be preempted |
+| `max_concurrency` | `4` | |
 
 ## gcp
 
-Google Cloud Batch jobs, paid for with Google Cloud's free trial credit.
-New accounts get about $300 that lasts 90 days. **Trial accounts cannot use
-GPUs.** Upgrading to a paid account (this needs a card) keeps the remaining
-credit until the original expiry date. GPU quota then has to be requested
-per region under *IAM & Admin > Quotas*, for example `NVIDIA_T4_GPUS` and
-`GPUS_ALL_REGIONS`.
+Google Cloud Batch, paid for **only** with Google Cloud's free trial credit (about $300 for 90 days for new accounts).
 
-Each job is one Batch job with one task on one VM. Batch installs the GPU
-drivers and deletes the VM when the task ends. The job's timeout becomes
-Batch's `max_run_duration`, so the VM stops even if this client goes away.
+> **Trial accounts can't use GPUs.** Upgrading to a paid account (this needs a card) keeps the remaining credit until its original expiry date. Then request GPU quota per region under *IAM & Admin → Quotas*, for example `NVIDIA_T4_GPUS` and `GPUS_ALL_REGIONS`.
+
+Each job is one Batch job, with one task on one VM. Batch installs GPU drivers and deletes the VM when the task ends. The job's timeout becomes Batch's `max_run_duration`, so the VM stops even if your client goes away.
 
 | Machine | Type | GPU |
 | --- | --- | --- |
-| `cpu` | e2-standard-4 | none |
-| `t4` | n1-standard-4 + 1× T4 | 16 GB |
+| `cpu` | e2-standard-4 | — |
+| `t4` | n1-standard-4 | 1× T4, 16 GB |
 | `l4` | g2-standard-4 | 1× L4, 24 GB |
 | `a100` | a2-highgpu-1g | 1× A100, 40 GB |
 
-**How it avoids spending money:**
+**How it avoids spending money**
+- Google has no API for the trial balance, so the credit is tracked locally. Copy the balance and expiry date from *Billing → Credits* into `credit_usd`, `credit_as_of` and `credit_expires`, and refresh them now and then: anything else in the project spends the same credit.
+- Without all three, every offer counts as paid.
+- Prices come from the Cloud Billing catalog (vCPU, memory and GPU SKUs for the region), times `price_margin` (1.15) to cover disk, start-up and logging. A SKU that doesn't match exactly one catalog entry makes the price unknown, and that offer isn't used.
+- A job runs only if the remaining credit covers its full timeout and the credit outlasts it.
+- An offer with no GPU quota in the region shows as unavailable, with the reason.
+- **Once the credit is used up or expires, a paid account bills your card.** Set a budget alert in Google Cloud as a second safeguard.
 
-- Google has no API for the trial balance, so the credit is tracked here.
-  Copy the balance and its expiry date from *Billing > Credits*, and update
-  them now and then: anything else in the project spends the same credit.
-- Prices come from the Cloud Billing catalog (vCPU, memory and GPU SKUs for
-  the region), times `price_margin` (1.15) to cover the disk, start-up and
-  logging. A SKU that does not match exactly one catalog entry makes the
-  price unknown, and the offer is never used under `free_only`.
-- A job runs only if the credit left covers its full timeout and the credit
-  outlasts that timeout.
-- Without `credit_usd`, every offer counts as paid.
-- **Once the credit is used up or expires, a paid account bills your
-  card.** Set a budget alert in Google Cloud as a second safeguard.
+**Needs a home.** A `gs://` home is reached with the VM's service account, so no key is sent anywhere, and source volume builds are kept there. A `gs://` home only works for gcp and local jobs: other providers would need a key file sent to them, which neocompute doesn't do.
+
+**Setup**
+1. `gcloud auth application-default login`
+2. Set the project: the `project` option, or `GOOGLE_CLOUD_PROJECT`.
+3. Enable the Batch, Compute Engine, Cloud Billing and Cloud Logging APIs.
+4. Give the VM's service account access to the bucket and permission to write logs.
 
 ```toml
-storage = "gs://my-bucket/neocompute"   # reached with the VM's service account
+home = "gs://my-bucket/neocompute"
 
 [providers.gcp]
 project = "my-project"
 region = "us-central1"
-credit_usd = 287.40                     # from Billing > Credits
+credit_usd = 287.40            # from Billing → Credits
 credit_as_of = "2026-12-03"
 credit_expires = "2027-02-28"
-# spot = true                           # cheaper, but can be preempted (then retried elsewhere)
+# spot = true                  # cheaper, may be preempted (then retried elsewhere)
 ```
 
-Credentials: `gcloud auth application-default login`. Enable the Batch,
-Compute Engine, Cloud Billing and Cloud Logging APIs. The VM's service
-account needs access to the bucket and to write logs. A `gs://` bucket is
-used only by `gcp` jobs (and local ones): other providers would need a key
-file sent to them, which neocompute does not do.
+| Option | Default |
+| --- | --- |
+| `project` | `GOOGLE_CLOUD_PROJECT` or the ADC project |
+| `region` | `"us-central1"` |
+| `credit_usd`, `credit_as_of`, `credit_expires` | unset (all three needed) |
+| `machines` | all |
+| `spot` | `false` |
+| `prices` | catalog (machine → USD/hour replaces it) |
+| `price_margin` | `1.15` |
+| `boot_disk_gb` | `50` |
+| `service_account` | Compute default |
+| `max_concurrency` | `4` |
 
-Options: `project`, `region`, `credit_usd`, `credit_as_of`,
-`credit_expires`, `machines`, `spot`, `prices` (machine -> USD/hour,
-replaces the catalog), `price_margin`, `boot_disk_gb` (50),
-`service_account`, `max_concurrency` (4).
+## colab
+
+Paid Google Colab runtimes, driven by Google's official [Colab CLI](https://github.com/googlecolab/google-colab-cli).
+
+Colab's FAQ restricts remote control, use without the notebook UI and "running distributed computing workers" only on runtimes "running free of charge, without a positive Colab compute unit balance". So neocompute runs jobs **only on compute units** (Pay As You Go, Pro or Pro+), never on a free runtime:
+
+- The balance is read from Colab (`colab usage`), and read again right before each job starts.
+- A job starts only if the balance covers its full timeout, minus what neocompute's other running Colab jobs could still use. This holds even with `free_only` off, so the account can't fall to the free tier mid-job.
+- With no units, or a balance that can't be read, nothing runs on Colab.
+
+Each job gets its own runtime: `cpu`, `t4`, `l4`, `g4` (RTX PRO 6000), `a100` or `h100`, depending on your plan. A runtime the account can't get (for example H100 without Pro+) is skipped for a day. The runtime is stopped as soon as neocompute sees the job end, and on cancel and cleanup. **A runtime bills while it exists**: if no client was watching when a job ended, run `nc cleanup` or `colab stop`.
+
+**Rates**: Colab doesn't publish how many units an hour each runtime uses. The defaults are user measurements, rounded up:
+
+| Runtime | cpu | T4 | L4 | G4 | A100 | H100 |
+| --- | --- | --- | --- | --- | --- | --- |
+| units per hour | 0.1 | 1.5 | 2 | 10 | 9 | 20 |
+
+When a job runs alone on the account, neocompute records the rate Colab reports and uses it from then on if it's higher. A unit costs about $0.10, which is how units appear as prices and in the `colab_compute_units` quota.
+
+**Secrets** reach the runtime as an uploaded file, which is deleted when the job starts. They're never put in executed code, because the CLI saves executed code in its history.
+
+**Needs a home.**
+
+**Setup**: install the CLI with `uv tool install google-colab-cli` (Python 3.12+, Linux or macOS). Then run `colab usage` once and finish the browser sign-in; it should show your balance. neocompute keeps its own CLI session state, separate from yours.
+
+| Option | Default | |
+| --- | --- | --- |
+| `binary` | `"colab"` | |
+| `auth` | CLI default | `"oauth2"` or `"adc"` |
+| `runtimes` | all | e.g. `["t4", "l4", "a100"]` |
+| `units_per_hour` | table above | replaces the defaults |
+| `usd_per_unit` | `0.1` | |
+| `max_concurrency` | `2` | |
+| `workdir` | `"/content/neocompute"` | |
 
 ## thunder
 
-Thunder Compute rents GPU virtual machines by the hour. It has no job
-API, so each job gets **its own instance**: neocompute creates it with the
-`base` template, starts the bootstrap over SSH (installing the requested
-Python with `uv`), polls for the exit code and **deletes the instance**
-when it sees the job end, on cancel, and on `cleanup`.
+Thunder Compute rents GPU VMs (`t4`, `a100`, `a100xl`, `h100`) by the hour. It has no job API, so **each job gets its own instance**:
 
-Billing runs while the instance exists. If no client is polling when the
-job ends, the instance shuts itself down, which stops compute but may still
-bill storage until you run `neocompute cleanup`. Use it only with
-`free_only = false` and `prices` set, for example:
+1. neocompute creates the instance from the `base` template.
+2. It starts the bootstrap over SSH (`uv` installs the requested Python) and polls for the exit code.
+3. It **deletes the instance** when the job ends, on cancel and on cleanup.
+
+Billing runs while the instance exists. If no client was watching when the job ended, the instance shuts itself down, which stops compute but may still bill storage until `nc cleanup` deletes it.
+
+**Paid only.** Thunder has no price API, so set `prices` yourself. Without them the cost is unknown, and offers are rejected even with `free_only` off, unless `allow_unknown_prices` is set.
+
+**Needs a home.** Its credentials are written to the instance over SSH.
+
+**Login**: `nc login thunder`, then paste an API token from the Thunder console.
 
 ```toml
 free_only = false
-storage = "s3://my-bucket/neocompute"
+home = "s3://my-bucket/neocompute"
 
 [providers.thunder]
-# USD per hour per GPU type; copy the current numbers from Thunder's pricing page.
-# prices = { t4 = ..., a100 = ... }
+# USD per hour per GPU type; copy the current numbers from Thunder's pricing page
+# prices = { t4 = ..., a100 = ..., h100 = ... }
 ```
 
-Options: `token` (or `TNR_API_TOKEN` / `tnr login`), `prices`,
-`allow_unknown_prices`, `gpus`, `cpu_cores`, `disk_size_gb`, `template`,
-`max_concurrency`, `ssh_binary`.
+| Option | Default |
+| --- | --- |
+| `token` | `TNR_API_TOKEN` or `~/.thunder/token` |
+| `prices` | none |
+| `allow_unknown_prices` | `false` |
+| `gpus` | all |
+| `cpu_cores` | `4` |
+| `disk_size_gb` | `100` |
+| `template` | `"base"` |
+| `max_concurrency` | `2` |
+| `ssh_binary` | `"ssh"` |
 
-## colab: investigated, not supported
+---
 
-Google now ships a Colab command-line client that can run code without the
-notebook UI. Using free Colab runtimes as a job backend would still break
-Colab's terms: its FAQ disallows, on runtimes used without a paid compute
-unit balance, "remote control such as SSH shells, remote desktops",
-"bypassing the notebook UI to interact primarily via a web UI" and
-"running distributed computing workers". A neocompute worker is all of
-those, so the provider is registered only to explain this, and is never
-used. Paid Colab runtimes are not automated either, because the terms for
-unattended use could not be confirmed.
+## Not yet supported
 
-## Not yet investigated
+Other services with free tiers or trial credit (AWS and Azure trial credits, SageMaker Studio Lab, Paperspace) haven't been evaluated. Each needs the same checks before an adapter is written:
 
-Other services with free tiers or trial credit (for example AWS and Azure
-trial credits, SageMaker Studio Lab, Paperspace) were not evaluated. Each needs
-the same checks before an adapter is written: current free allowance,
-whether automated use is allowed, an API that can start, observe, cancel
-and clean up a job, and how usage can be measured.
+- its current free allowance
+- whether automated use is allowed
+- an API that can start, observe, cancel and clean up a job
+- a way to measure usage
 
 ## Writing a provider
 
@@ -216,14 +345,18 @@ Subclass `neocompute.providers.base.Provider` and register it:
 
 ```python
 from neocompute.providers import register_provider
+
 register_provider("mycloud", "mypackage.mycloud:MyCloudProvider")
 ```
 
-Implement `capabilities`, `offers`, `submit`, `status`, `logs`,
-`fetch_outputs`, `cancel` and `cleanup`; optionally `availability`,
-`quota_policies` and `live_usage`. A provider must find a job again from
-its `JobHandle` alone, in a new process. Raise `UnsupportedCapabilityError`
-for anything it cannot do, rather than doing it differently. Remote
-providers usually upload `bundle.job_files(workload)` to storage and run
-`bootstrap.render(...)`; see the Hugging Face adapter for the shortest
-example.
+**Required**: `capabilities`, `offers`, `submit`, `status`, `logs`, `fetch_outputs`, `cancel` and `cleanup`.
+
+**Optional**: `availability` (why it can't be used here), `quota_policies`, `live_usage`, and `store` (the provider's own storage, for kept volumes).
+
+**Rules**
+- A provider must find a job again from its `JobHandle` alone, in a new process.
+- Raise `UnsupportedCapabilityError` for anything it can't do, rather than doing it differently.
+- Report failures as infrastructure failures (eligible for failover) only when the user's code didn't cause them.
+- Never start something that costs money unless an offer with a known price was chosen for it.
+
+Remote providers usually upload `bundle.job_files(workload)` to storage and run the script from `bootstrap.render(...)`. The Hugging Face adapter is the shortest example.

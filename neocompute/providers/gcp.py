@@ -60,7 +60,7 @@ from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import ConfigError, InfrastructureError
-from neocompute.providers.base import Provider
+from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime import bootstrap
 from neocompute.storage import ArtifactStore, Storage, open_storage
 
@@ -400,6 +400,19 @@ class GcpProvider(Provider):
                 + (f" ({reason})" if reason else "")
             )
         return storage
+
+    async def store(self) -> ProviderStore | None:
+        """The ``gs://`` storage, if that is what is configured: jobs reach it with the VM's account."""
+        storage = self._storage
+        if storage is None or not storage.url.startswith(("gs://", "gcs://")):
+            return None
+        return ProviderStore(
+            url=storage.url_for("store"),
+            options=storage.remote_options(),
+            requirements=tuple(storage.remote_requirements()),
+            client_url=storage.url_for("store"),
+            client_options=dict(storage.options),
+        )
 
     # Discovery
 

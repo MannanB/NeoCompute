@@ -1,0 +1,345 @@
+"""Saving provider credentials where each provider's own SDK looks for them.
+
+From Python::
+
+    nc.login("huggingface", token="hf_...")
+    nc.login("kaggle", token="KGAT_...")          # or username=..., key=... (legacy kaggle.json)
+    nc.login("lightning", api_key="lit_sa_...")
+    nc.login("thunder", token="...")
+
+From the shell, ``nc login <provider>`` asks for the same values.
+
+Credentials go where the provider's SDK reads them, so its own CLI sees
+them too:
+
+* Hugging Face: the token file of ``huggingface_hub`` (checked with the
+  Hub before it is saved).
+* Kaggle: ``~/.kaggle/access_token``, or ``~/.kaggle/kaggle.json`` for a
+  legacy username and key.
+* Thunder Compute: ``~/.thunder/token``.
+* Lightning AI: its SDK reads API keys only from ``LIGHTNING_API_KEY``, so
+  the key is kept in ``<state_dir>/credentials.json`` and set in the
+  environment when the provider is used.
+
+Modal, Google Cloud and Colab sign in through their own tools (a browser
+flow), so ``login`` only says what to run. Every file written is readable
+by you alone (mode 0600).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from neocompute.config import get_config
+from neocompute.errors import ConfigError
+
+__all__ = ["Field", "LoginMethod", "LoginResult", "logged_in", "login", "login_methods", "stored_credentials"]
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    prompt: str
+    secret: bool = True
+
+
+@dataclass(frozen=True)
+class LoginMethod:
+    provider: str
+    fields: tuple[Field, ...] = ()
+    url: str | None = None  # where to get the values
+    instructions: str | None = None  # set for providers that sign in through their own tool
+    command: str | None = None  # that tool's sign-in command
+    alternatives: tuple[tuple[str, ...], ...] = ()  # other accepted field sets (Python only)
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    provider: str
+    message: str
+    saved_to: str | None = None
+
+
+@dataclass
+class _Provider:
+    method: LoginMethod
+    save: Callable[[dict[str, str]], LoginResult] | None = None
+    present: Callable[[], str | None] = field(default=lambda: None)  # where credentials were found, or None
+
+
+# Files
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(f".{path.name}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
+def _credentials_file() -> Path:
+    return get_config().state_dir / "credentials.json"
+
+
+def stored_credentials(provider: str) -> dict[str, str]:
+    """Values ``login`` kept for ``provider`` in ``<state_dir>/credentials.json`` (only providers whose SDK has no file)."""
+    try:
+        data = json.loads(_credentials_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    value = data.get(provider)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _store(provider: str, values: dict[str, str]) -> Path:
+    path = _credentials_file()
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        data = {}
+    data[provider] = values
+    _write_private(path, json.dumps(data, indent=2) + "\n")
+    return path
+
+
+# Hugging Face
+
+
+def _hf_save(values: dict[str, str]) -> LoginResult:
+    try:
+        import huggingface_hub
+        from huggingface_hub import constants
+    except ImportError as exc:
+        raise ConfigError("huggingface_hub is not installed (pip install 'neocompute[huggingface]')") from exc
+    try:
+        user = huggingface_hub.whoami(token=values["token"])
+    except Exception as exc:
+        raise ConfigError(f"Hugging Face rejected the token: {exc}") from exc
+    huggingface_hub.login(token=values["token"], add_to_git_credential=False)
+    name = user.get("name") if isinstance(user, dict) else None
+    return LoginResult("huggingface", f"Logged in to Hugging Face{f' as {name}' if name else ''}.", str(constants.HF_TOKEN_PATH))
+
+
+def _hf_present() -> str | None:
+    try:
+        from huggingface_hub import get_token
+    except ImportError:
+        return None
+    if os.environ.get("HF_TOKEN"):
+        return "HF_TOKEN"
+    return "huggingface_hub token" if get_token() else None
+
+
+# Kaggle
+
+
+def _kaggle_save(values: dict[str, str]) -> LoginResult:
+    token = values.get("token", "").strip()
+    if token.startswith("{"):  # the contents of a downloaded kaggle.json
+        try:
+            parsed = json.loads(token)
+            values = {"username": str(parsed["username"]), "key": str(parsed["key"])}
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError("That looks like kaggle.json but has no 'username' and 'key'") from exc
+    home = Path.home() / ".kaggle"
+    if "username" in values:
+        path = home / "kaggle.json"
+        _write_private(path, json.dumps({"username": values["username"], "key": values["key"]}))
+    else:
+        path = home / "access_token"
+        _write_private(path, token + "\n")
+    return LoginResult("kaggle", "Saved the Kaggle credentials.", str(path))
+
+
+def _kaggle_present() -> str | None:
+    from neocompute.providers.kaggle import _credentials_present
+
+    return "Kaggle credentials" if _credentials_present() else None
+
+
+# Lightning
+
+
+def _lightning_save(values: dict[str, str]) -> LoginResult:
+    path = _store("lightning", {"api_key": values["api_key"]})
+    os.environ["LIGHTNING_API_KEY"] = values["api_key"]
+    return LoginResult("lightning", "Saved the Lightning API key (set as LIGHTNING_API_KEY when neocompute uses Lightning).", str(path))
+
+
+def load_lightning_key() -> None:
+    """Put a key saved by ``login`` into ``LIGHTNING_API_KEY`` unless something else is set."""
+    if any(os.environ.get(k) for k in ("LIGHTNING_API_KEY", "LIGHTNING_AUTH_TOKEN", "LIGHTNING_AUTH_TOKEN_FILE")):
+        return
+    key = stored_credentials("lightning").get("api_key")
+    if key:
+        os.environ["LIGHTNING_API_KEY"] = key
+
+
+def _lightning_present() -> str | None:
+    from neocompute.providers.lightning import _credentials_present
+
+    if stored_credentials("lightning").get("api_key"):
+        return "neocompute credentials file"
+    return "Lightning credentials" if _credentials_present() else None
+
+
+# Thunder
+
+
+def _thunder_save(values: dict[str, str]) -> LoginResult:
+    path = Path.home() / ".thunder" / "token"
+    _write_private(path, values["token"])
+    return LoginResult("thunder", "Saved the Thunder Compute token.", str(path))
+
+
+def _thunder_present() -> str | None:
+    if os.environ.get("TNR_API_TOKEN"):
+        return "TNR_API_TOKEN"
+    return "~/.thunder/token" if (Path.home() / ".thunder" / "token").exists() else None
+
+
+# Sign-in through the provider's own tool
+
+
+def _modal_present() -> str | None:
+    if os.environ.get("MODAL_TOKEN_ID") and os.environ.get("MODAL_TOKEN_SECRET"):
+        return "MODAL_TOKEN_ID"
+    path = Path(os.environ.get("MODAL_CONFIG_PATH", "~/.modal.toml")).expanduser()
+    return str(path) if path.exists() else None
+
+
+def _gcp_present() -> str | None:
+    from neocompute.providers.gcp import _adc_present
+
+    return "application default credentials" if _adc_present() else None
+
+
+def _colab_present() -> str | None:
+    return None  # the Colab CLI keeps its sign-in to itself; `nc providers` checks the CLI is there
+
+
+_PROVIDERS: dict[str, _Provider] = {
+    "local": _Provider(LoginMethod("local", instructions="The local provider needs no login.", command="-"), present=lambda: "not needed"),
+    "huggingface": _Provider(
+        LoginMethod(
+            "huggingface",
+            (Field("token", "Hugging Face access token"),),
+            url="https://huggingface.co/settings/tokens",
+        ),
+        _hf_save,
+        _hf_present,
+    ),
+    "kaggle": _Provider(
+        LoginMethod(
+            "kaggle",
+            (Field("token", "Kaggle API token (or the contents of kaggle.json)"),),
+            url="https://www.kaggle.com/settings/api",
+            alternatives=(("username", "key"),),
+        ),
+        _kaggle_save,
+        _kaggle_present,
+    ),
+    "lightning": _Provider(
+        LoginMethod(
+            "lightning",
+            (Field("api_key", "Lightning service-account API key (lit_sa_...)"),),
+            url="https://lightning.ai (Settings > Keys), or run `lightning login` to sign in with a browser instead",
+        ),
+        _lightning_save,
+        _lightning_present,
+    ),
+    "thunder": _Provider(
+        LoginMethod(
+            "thunder",
+            (Field("token", "Thunder Compute API token"),),
+            url="https://console.thundercompute.com (Settings > API tokens)",
+        ),
+        _thunder_save,
+        _thunder_present,
+    ),
+    "modal": _Provider(
+        LoginMethod("modal", instructions="Modal signs in with its own command: run `modal token new`.", command="modal token new"),
+        present=_modal_present,
+    ),
+    "gcp": _Provider(
+        LoginMethod(
+            "gcp",
+            instructions=(
+                "Google Cloud uses application default credentials: run "
+                "`gcloud auth application-default login`, then set the project with the "
+                "'project' option under [providers.gcp] or GOOGLE_CLOUD_PROJECT."
+            ),
+            command="gcloud auth application-default login",
+        ),
+        present=_gcp_present,
+    ),
+    "colab": _Provider(
+        LoginMethod(
+            "colab",
+            instructions=(
+                "Colab signs in through its CLI: install it (`uv tool install google-colab-cli`), "
+                "then run `colab usage` and finish the browser sign-in."
+            ),
+            command="colab usage",
+        ),
+        present=_colab_present,
+    ),
+}
+
+
+def _entry(provider: str) -> _Provider:
+    try:
+        return _PROVIDERS[provider]
+    except KeyError:
+        raise ValueError(f"Unknown provider {provider!r}; expected one of: {', '.join(_PROVIDERS)}") from None
+
+
+def login_methods() -> dict[str, LoginMethod]:
+    """How each provider logs in: the values to give, or what to run instead."""
+    return {name: p.method for name, p in _PROVIDERS.items()}
+
+
+def logged_in(provider: str) -> str | None:
+    """Where credentials for ``provider`` were found on this machine, or ``None``."""
+    try:
+        return _entry(provider).present()
+    except Exception:
+        return None
+
+
+def login(provider: str, **credentials: str) -> LoginResult:
+    """Save credentials for ``provider`` where its SDK reads them.
+
+    Each provider takes keyword arguments named after its fields
+    (``login_methods()[provider].fields``). Providers that sign in through
+    their own tool (Modal, Google Cloud, Colab) raise ``ConfigError`` saying
+    what to run.
+    """
+    entry = _entry(provider)
+    method = entry.method
+    if entry.save is None:
+        if provider == "local" and not credentials:
+            return LoginResult(provider, method.instructions or "")
+        raise ConfigError(method.instructions or f"{provider} has no login")
+    values = {k: str(v).strip() for k, v in credentials.items() if v is not None}
+    accepted = [tuple(f.name for f in method.fields), *method.alternatives]
+    given = set(values)
+    if not any(given == set(names) for names in accepted):
+        unknown = given - {n for names in accepted for n in names}
+        if unknown:
+            raise TypeError(f"{provider} login got unexpected {', '.join(sorted(unknown))}")
+        options = " or ".join("(" + ", ".join(names) + ")" for names in accepted)
+        raise ValueError(f"{provider} login needs {options}")
+    empty = [k for k, v in values.items() if not v]
+    if empty:
+        raise ValueError(f"{provider} login got an empty {', '.join(empty)}")
+    return entry.save(values)

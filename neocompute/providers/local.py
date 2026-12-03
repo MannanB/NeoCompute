@@ -42,7 +42,7 @@ from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload, host_python_version
 from neocompute.errors import ConfigError, InfrastructureError, UnsupportedCapabilityError
-from neocompute.providers.base import Provider
+from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime.paths import ENV_PATH_MAP
 from neocompute.runtime.worker import ENV_JOB_DIR
 
@@ -147,6 +147,7 @@ class LocalProvider(Provider):
         docker_image: str | None = None,
         docker_binary: str = "docker",
         storage_dir: str | os.PathLike[str] | None = None,
+        store_dir: str | os.PathLike[str] | None = None,
     ) -> None:
         if mode not in ("subprocess", "docker"):
             raise ConfigError(f"Local provider mode must be 'subprocess' or 'docker', not {mode!r}")
@@ -155,6 +156,7 @@ class LocalProvider(Provider):
         self.root = Path(root).expanduser().absolute()
         self.jobs_dir = self.root / "jobs"
         self.storage_dir = Path(storage_dir).absolute() if storage_dir else None
+        self.store_dir = Path(store_dir).absolute() if store_dir else self.root / "store"
         self.mode: Mode = mode
         self.python = python or sys.executable
         self.max_concurrency = max_concurrency or os.cpu_count() or 1
@@ -173,7 +175,10 @@ class LocalProvider(Provider):
 
     @classmethod
     def from_config(cls, options: dict[str, Any], config: Config) -> LocalProvider:
+        from neocompute.core.volumes import local_store_dir
+
         root = options.pop("root", config.state_dir / "local")
+        options.setdefault("store_dir", local_store_dir(config))
         if config.storage is None:
             options.setdefault("storage_dir", config.state_dir / "storage")
         elif "://" not in config.storage or config.storage.startswith("file://"):
@@ -203,6 +208,9 @@ class LocalProvider(Provider):
                 else ("Docker mode installs packages on every run; no image caching yet.",)
             ),
         )
+
+    async def store(self) -> ProviderStore:
+        return ProviderStore(url=str(self.store_dir), local=True, client_url=str(self.store_dir))
 
     async def offers(self) -> list[ComputeOffer]:
         if self._offers is None:
@@ -358,9 +366,10 @@ class LocalProvider(Provider):
             cmd += ["--memory", f"{int(res.memory_gb * 1024)}m"]
         for mount in workload.image.mounts:
             cmd += ["-v", f"{job_dir / FS_DIR / mount.target.lstrip('/')}:{mount.target}:ro"]
-        if self.storage_dir is not None:  # volumes and checkpoints in local storage, at the same path
-            self.storage_dir.mkdir(parents=True, exist_ok=True)
-            cmd += ["-v", f"{self.storage_dir}:{self.storage_dir}"]
+        for shared in (self.storage_dir, self.store_dir):  # local storage, at the same path inside
+            if shared is not None:
+                shared.mkdir(parents=True, exist_ok=True)
+                cmd += ["-v", f"{shared}:{shared}"]
         for key, value in workload.env.items():
             cmd += ["-e", f"{key}={value}"]
         for key in workload.secrets:  # value comes from the docker client's env, not argv

@@ -101,12 +101,14 @@ def test_cli_volumes(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.txt").write_text("hi")
-    assert "version 1" in cli("volumes", "upload", "ds", str(src)).stdout
-    assert "a.txt" in cli("volumes", "files", "ds").stdout
+    assert "uploaded 1 files" in cli("volumes", "upload", "ds", str(src)).stdout
+    assert "a.txt" in cli("volumes", "ls", "ds").stdout
     rows = json.loads(cli("volumes", "list", "--json").stdout)
-    assert rows[0]["name"] == "ds" and rows[0]["version"] == 1
-    assert "wrote version 1" in cli("volumes", "download", "ds", str(tmp_path / "out")).stdout
+    assert rows[0]["name"] == "ds" and rows[0]["files"] == 1 and rows[0]["bytes"] == 2
+    assert "wrote 1 files" in cli("volumes", "download", "ds", str(tmp_path / "out")).stdout
     assert (tmp_path / "out" / "a.txt").read_text() == "hi"
+    cli("volumes", "rm", "ds", "a.txt")
+    assert "a.txt" not in cli("volumes", "ls", "ds").stdout
     cli("volumes", "delete", "ds", "--yes")
     assert "No volumes yet" in cli("volumes", "list").stdout
 

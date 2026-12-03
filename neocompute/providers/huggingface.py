@@ -34,7 +34,7 @@ from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import InfrastructureError
-from neocompute.providers.base import Provider
+from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime import bootstrap
 from neocompute.storage import ArtifactStore, Storage, open_storage
 
@@ -64,9 +64,11 @@ class HuggingFaceProvider(Provider):
         max_concurrency: int = 8,
         token: str | None = None,
         storage: Storage | None = None,
+        store_storage: Storage | None = None,
         api: Any = None,
     ) -> None:
         self.root = Path(root).expanduser().absolute()
+        self._store_storage = store_storage
         self.namespace = namespace
         self.image = image
         self.monthly_credits_usd = monthly_credits_usd
@@ -93,7 +95,7 @@ class HuggingFaceProvider(Provider):
         from huggingface_hub import get_token
 
         if not (options.get("token") or get_token()):
-            return "no credentials (run `hf auth login`)"
+            return "no credentials (run `nc login huggingface`)"
         return None
 
     @property
@@ -115,6 +117,24 @@ class HuggingFaceProvider(Provider):
 
             self._storage = HuggingFaceStorage.for_bucket(f"{self._namespace()}/neocompute", token=self.token)
         return self._storage
+
+    async def store(self) -> ProviderStore:
+        """The private bucket ``<namespace>/neocompute``, under ``store/``."""
+        if self._store_storage is None:
+            from neocompute.storage.huggingface import HuggingFaceStorage
+
+            namespace = await asyncio.to_thread(self._namespace)
+            self._store_storage = HuggingFaceStorage.for_bucket(f"{namespace}/neocompute", token=self.token)
+        storage = self._store_storage
+        await asyncio.to_thread(storage._prepare)
+        return ProviderStore(
+            url=storage.url_for("store"),
+            options=storage.remote_options(),
+            secrets=storage.remote_secrets(),
+            requirements=tuple(storage.remote_requirements()),
+            client_url=storage.url_for("store"),
+            client_options=dict(storage.options),
+        )
 
     # Discovery
 

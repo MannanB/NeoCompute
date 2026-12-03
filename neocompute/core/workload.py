@@ -48,13 +48,22 @@ class Mount(BaseModel):
 
 
 class VolumeMount(BaseModel):
-    """A named persistent directory mounted at ``target``."""
+    """A volume mounted at ``target``: built from ``source`` (read-only), or writable if it has none."""
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     target: str
-    read_only: bool = False
+    source: dict[str, Any] | None = None
+    """How to build it (see ``neocompute.core.volumes``); ``None`` for a writable volume."""
+    key: str | None = None
+    """Identity of the build: a hash of the pinned source."""
+    payload: bytes | None = Field(default=None, repr=False)
+    """The pickled function, for a function source."""
+
+    @property
+    def writable(self) -> bool:
+        return self.source is None
 
     @field_validator("target")
     @classmethod

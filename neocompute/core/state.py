@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+CREATE TABLE IF NOT EXISTS volume_copies (
+    key         TEXT NOT NULL,
+    provider    TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (key, provider)
+);
 """
 
 # Columns added after the first schema; applied to older databases on open.
@@ -53,7 +59,7 @@ _ADDED_COLUMNS = {
     "finished_at": "TEXT",
     "call_id": "TEXT",
     "attempt": "INTEGER NOT NULL DEFAULT 1",
-    "volumes_rw": "TEXT",
+    "volumes_rw": "TEXT",  # no longer used; kept so older databases open unchanged
 }
 
 _ACTIVE_STATES = (JobState.SUBMITTING.value, JobState.PENDING.value, JobState.RUNNING.value)
@@ -81,11 +87,6 @@ class JobRecord(BaseModel):
     finished_at: datetime | None = None
     call_id: str | None = None
     attempt: int = 1
-    volumes_rw: str | None = None
-
-    @property
-    def writable_volumes(self) -> list[str]:
-        return [v for v in (self.volumes_rw or "").split(",") if v]
 
 
 def _utcnow() -> datetime:
@@ -129,15 +130,14 @@ class StateStore:
         quota_rate: float = 0.0,
         call_id: str | None = None,
         attempt: int = 1,
-        writable_volumes: list[str] | tuple[str, ...] = (),
     ) -> None:
         now = _iso(_utcnow())
         reserved = quota_rate * (timeout or 0) / 3600
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO jobs (job_id, function, provider, state, offer, timeout, quota_name, quota_rate,"
-                " reserved, call_id, attempt, volumes_rw, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " reserved, call_id, attempt, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     job_id,
                     function,
@@ -150,7 +150,6 @@ class StateStore:
                     reserved,
                     call_id or job_id,
                     attempt,
-                    ",".join(sorted(set(writable_volumes))) or None,
                     now,
                     now,
                 ),
@@ -235,16 +234,26 @@ class StateStore:
         with self._connect() as conn:
             return [_record(row) for row in conn.execute(query, _ACTIVE_STATES)]
 
-    def volume_writers(self, name: str) -> list[JobRecord]:
-        """Unfinished jobs that may still be running and write volume ``name``."""
-        now = _utcnow()
-        query = (
-            f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(_ACTIVE_STATES))})"
-            " AND ',' || volumes_rw || ',' LIKE ?"
-        )
+    def record_volume_copies(self, keys: list[str], provider: str) -> None:
+        """Note that ``provider`` now keeps these volumes (source builds, writable copies)."""
+        now = _iso(_utcnow())
         with self._connect() as conn:
-            rows = [_record(r) for r in conn.execute(query, (*_ACTIVE_STATES, f"%,{name},%"))]
-        return [r for r in rows if self._may_be_running(r, now)]
+            conn.executemany(
+                "INSERT INTO volume_copies (key, provider, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(key, provider) DO UPDATE SET updated_at = excluded.updated_at",
+                [(k, provider, now) for k in keys],
+            )
+
+    def volume_copies(self, keys: list[str]) -> dict[str, set[str]]:
+        """key -> providers known to keep it."""
+        if not keys:
+            return {}
+        query = f"SELECT key, provider FROM volume_copies WHERE key IN ({','.join('?' * len(keys))})"
+        found: dict[str, set[str]] = {}
+        with self._connect() as conn:
+            for row in conn.execute(query, keys):
+                found.setdefault(row["key"], set()).add(row["provider"])
+        return found
 
     # Scheduling and quota queries
 

@@ -6,7 +6,7 @@ Run them with::
         NEOCOMPUTE_INTEGRATION_STORAGE=s3://bucket/prefix  pytest tests/integration -v
 
 ``free_only`` stays on: a provider without free room is skipped, never
-billed. ``NEOCOMPUTE_INTEGRATION_STORAGE`` (optional) enables the volume
+billed. ``NEOCOMPUTE_INTEGRATION_STORAGE`` (optional, the home) enables the writable volume
 and checkpoint tests on remote providers. Each test cleans up its jobs.
 Expect minutes per provider: remote jobs queue and install packages.
 """
@@ -93,10 +93,26 @@ def test_application_error(provider):
 def test_volume_and_checkpoint(provider):
     name, calls = provider
     if name != "local" and not STORAGE:
-        pytest.skip("set NEOCOMPUTE_INTEGRATION_STORAGE for volumes on remote providers")
+        pytest.skip("set NEOCOMPUTE_INTEGRATION_STORAGE (the home) for writable volumes on remote providers")
     volume = nc.Volume("neocompute-integration")
-    before = volume.version()
     call = bump.spawn()
     calls.append(call)
-    assert call.get(timeout=TIMEOUT) >= 1
-    assert volume.version() == before + 1
+    n = call.get(timeout=TIMEOUT)
+    assert n >= 1 and "counter" in volume.ls()
+
+
+def _make_rows(dest):
+    (dest / "rows.txt").write_text("a\nb\nc")
+
+
+@app.function(timeout=600, volumes={"/rows": nc.Volume("neocompute-integration-rows", source=_make_rows)})
+def count_rows():
+    return len(nc.resolve_path("/rows/rows.txt").read_text().split())
+
+
+def test_source_volume(provider):
+    _, calls = provider
+    for _ in range(2):  # the second job reuses the build where the provider keeps one
+        call = count_rows.spawn()
+        calls.append(call)
+        assert call.get(timeout=TIMEOUT) == 3

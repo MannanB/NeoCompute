@@ -1,4 +1,4 @@
-"""Lightning AI, Thunder Compute and Colab adapters against fakes.
+"""Lightning AI and Thunder Compute adapters against fakes.
 
 The fakes run the real generated commands as local processes: Lightning's
 ``timeout ... python -c <bootstrap>`` and Thunder's ``nohup`` launch line
@@ -21,8 +21,7 @@ import pytest
 
 import neocompute as nc
 from neocompute.core.job import FailureKind, JobHandle, JobState
-from neocompute.errors import UnsupportedCapabilityError
-from neocompute.providers import get_provider, provider_availability, register_provider
+from neocompute.providers import get_provider, register_provider
 from neocompute.providers.lightning import LightningProvider
 from neocompute.providers.thunder import ThunderProvider
 from neocompute.storage import Storage
@@ -357,20 +356,6 @@ def test_thunder_timeout_exit_code(thunder, tmp_path):
     status = asyncio.run(provider._finish(handle, {"started_at": time.time() - 5}, 124, None))
     assert status.failure is FailureKind.TIMEOUT
     assert asyncio.run(provider.status(handle)).failure is FailureKind.TIMEOUT  # remembered
-
-
-# Colab
-
-
-def test_colab_is_explained_not_used():
-    reason = provider_availability("colab")
-    assert reason and "Colab's terms" in reason
-    nc.configure(provider="auto", auto_providers=["colab", "local"])
-    plan = nc.plan()
-    assert [c.provider.name for c in plan.candidates] == ["local"]
-    assert "colab: not supported" in plan.explain()
-    with pytest.raises(UnsupportedCapabilityError):
-        asyncio.run(get_provider("colab").submit(None, "job", None))
 
 
 def test_thunder_rejects_free_prices(tmp_path):

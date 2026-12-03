@@ -36,7 +36,7 @@ from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
-from neocompute.providers.base import Provider
+from neocompute.providers.base import Provider, ProviderStore
 
 if TYPE_CHECKING:
     from neocompute.config import Config
@@ -59,6 +59,10 @@ _GPUS: dict[str, tuple[str, str, float, tuple[int, ...]]] = {
 }
 _RATES_TTL = 3600.0
 _USAGE_TTL = 300.0
+
+
+STORE_VOLUME = "neocompute-store"
+STORE_PATH = "/neocompute-store"
 
 
 def _status_json(status: JobStatus) -> str:
@@ -118,6 +122,10 @@ class ModalProvider(Provider):
             max_timeout=MAX_TIMEOUT,
             max_concurrency=self.max_concurrency,
         )
+
+    async def store(self) -> ProviderStore:
+        """A Modal Volume (v2) mounted in every neocompute function; reachable only from jobs."""
+        return ProviderStore(url=STORE_PATH, local=True)
 
     async def _billing_rates(self) -> dict[str, float]:
         if self._rates is None or time.monotonic() - self._rates[0] > _RATES_TTL:
@@ -196,6 +204,7 @@ class ModalProvider(Provider):
             "timeout": res.timeout,
             "secrets": hashlib.sha256(json.dumps(sorted(workload.secrets.items())).encode()).hexdigest(),
             "runtime": bundle.runtime_digest(),
+            "store": STORE_VOLUME,
         }
         digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]
         return f"{self.app_prefix}-{digest}"
@@ -241,6 +250,11 @@ class ModalProvider(Provider):
             memory=int(res.memory_gb * 1024) if res.memory_gb else None,
             timeout=res.timeout,
             secrets=[modal.Secret.from_dict(workload.secrets)] if workload.secrets else [],
+            volumes={
+                STORE_PATH: modal.Volume.from_name(
+                    STORE_VOLUME, create_if_missing=True, version=2, environment_name=self.environment
+                )
+            },
             serialized=True,
             name="run",
         )(modal_entry.run)

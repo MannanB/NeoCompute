@@ -71,6 +71,9 @@ DEFAULT_MACHINES = ("CPU", "T4", "L4", "L40S", "A100", "H100")
 
 
 def _credentials_present() -> bool:
+    from neocompute.credentials import load_lightning_key
+
+    load_lightning_key()  # a key saved by `nc login lightning`
     if any(os.environ.get(k) for k in ("LIGHTNING_API_KEY", "LIGHTNING_AUTH_TOKEN", "LIGHTNING_AUTH_TOKEN_FILE")):
         return True
     path = os.environ.get("LIGHTNING_CREDENTIAL_PATH", str(Path.home() / ".lightning" / "credentials.json"))
@@ -107,6 +110,9 @@ class LightningProvider(Provider):
 
     @classmethod
     def from_config(cls, options: dict[str, Any], config: Config) -> LightningProvider:
+        from neocompute.credentials import load_lightning_key
+
+        load_lightning_key()
         root = options.pop("root", config.state_dir / "lightning")
         storage = open_storage(config.storage, **config.storage_options) if config.storage else None
         return cls(root, storage=storage, **options)
@@ -116,7 +122,7 @@ class LightningProvider(Provider):
         if importlib.util.find_spec("lightning_sdk") is None:
             return "not installed (pip install 'neocompute[lightning]')"
         if not _credentials_present():
-            return "no credentials (run `lightning login` or set LIGHTNING_API_KEY)"
+            return "no credentials (run `nc login lightning`, `lightning login` or set LIGHTNING_API_KEY)"
         return None
 
     @property

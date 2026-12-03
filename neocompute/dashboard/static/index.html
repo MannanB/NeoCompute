@@ -331,7 +331,7 @@ pre.logs {
       <div class="providers" id="providers"><div class="empty">Loading…</div></div>
     </div>
     <div class="card">
-      <div class="section-head"><h2>Volumes</h2><span class="sub">snapshots in storage</span></div>
+      <div class="section-head"><h2>Volumes</h2><span class="sub">writable volumes in your home</span></div>
       <div id="volumes"><div class="empty">Loading…</div></div>
     </div>
   </section>
@@ -676,11 +676,11 @@ pre.logs {
       return;
     }
     box.replaceChildren(el("table", {},
-      el("thead", {}, el("tr", {}, el("th", { text: "Volume" }), el("th", { class: "num", text: "Version" }), el("th", { class: "num", text: "Size" }), el("th", { class: "num", text: "Updated" }))),
+      el("thead", {}, el("tr", {}, el("th", { text: "Volume" }), el("th", { class: "num", text: "Files" }), el("th", { class: "num", text: "Size" }), el("th", { class: "num", text: "Updated" }))),
       el("tbody", {}, ...volumes.map((v) => el("tr", { style: "cursor: default" },
-        el("td", {}, el("b", { text: v.name }), el("div", { class: "muted mono", style: "font-size: 11px", text: v.writer ? "by " + v.writer : "" })),
-        el("td", { class: "num", text: "v" + v.version }),
-        el("td", { class: "num", text: v.size < 1e6 ? (v.size / 1e3).toFixed(1) + " KB" : (v.size / 1e6).toFixed(1) + " MB" }),
+        el("td", {}, el("b", { text: v.name })),
+        el("td", { class: "num", text: String(v.files) }),
+        el("td", { class: "num", text: v.bytes < 1e6 ? (v.bytes / 1e3).toFixed(1) + " KB" : (v.bytes / 1e6).toFixed(1) + " MB" }),
         el("td", { class: "num muted", text: ago(v.updated_at) }))))));
   }
 
@@ -712,7 +712,6 @@ pre.logs {
         ["Price", d.price_per_hour == null ? "unknown" : d.metered ? `$${d.price_per_hour.toFixed(3)}/h plus per-CPU and per-GB rates` : d.price_per_hour === 0 ? "free" : `$${d.price_per_hour.toFixed(3)}/h`],
         ["Duration", duration(d.duration_seconds) + (d.timeout ? ` of ${duration(d.timeout)} limit` : "")],
         d.quota ? ["Quota", `${d.quota}: ${(d.consumed ?? d.reserved).toFixed(3)}${d.consumed == null ? " held" : " used"}`] : null,
-        d.volumes.length ? ["Writes volumes", d.volumes.join(", ")] : null,
         d.message ? ["Message", d.message] : null,
         d.exit_code != null ? ["Exit code", String(d.exit_code)] : null,
         ["Submitted", new Date(d.created_at).toLocaleString()],

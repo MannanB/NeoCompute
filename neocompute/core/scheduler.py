@@ -11,10 +11,13 @@ An allowance must have room for the job's full timeout. Within a tier,
 the smallest hardware that fits comes first, then the cheapest, then the
 configured provider order.
 
+Within a tier, among offers with the same GPUs, a provider that already
+keeps the workload's volumes (source builds, or writable volumes without a
+home) comes before one that would build them again.
+
 If submission fails or the provider rejects the workload, the next
 candidate is tried. When the only candidates are at their concurrency
-limit, submission waits for a slot. It also waits while another running
-job writes one of the workload's writable volumes (one writer at a time).
+limit, submission waits for a slot.
 
 ``exclude`` lists (provider, offer) pairs that already failed this call;
 failover uses it to move a call elsewhere.
@@ -55,6 +58,8 @@ class Candidate:
     priority: int
     quota: QuotaPolicy | None = None
     quota_rate: float = 0.0
+    missing_volumes: int = 0
+    """Volumes this provider does not keep yet, and would build."""
 
     def sort_key(self) -> tuple[float, ...]:
         gpu = self.offer.gpu
@@ -62,6 +67,7 @@ class Candidate:
             self.tier,
             gpu.count if gpu else 0,
             (gpu.vram_gb or 0) if gpu else 0,
+            self.missing_volumes,
             self.hourly_cost if self.hourly_cost is not None else math.inf,
             self.priority,
             self.offer.cpu or 0,
@@ -113,15 +119,23 @@ class Scheduler:
         return auto_provider_names(self.config) if name == AUTO else [name]
 
     async def plan(
-        self, spec: ResourceSpec, provider: str | None = None, exclude: Collection[tuple[str, str]] = ()
+        self,
+        spec: ResourceSpec,
+        provider: str | None = None,
+        exclude: Collection[tuple[str, str]] = (),
+        volumes: Collection[str] = (),
     ) -> Plan:
+        """Rank offers for ``spec``. ``volumes`` are registry keys (see ``jobcontext.volume_keys``)."""
         names = self.provider_names(provider)
         plan = Plan()
         excluded = set(exclude)
         results = await asyncio.gather(
             *(self._provider_candidates(name, i, spec, plan, excluded) for i, name in enumerate(names))
         )
+        copies = self.store.volume_copies(list(volumes))
         for group in results:
+            for candidate in group:
+                candidate.missing_volumes = sum(candidate.provider.name not in copies.get(k, ()) for k in volumes)
             plan.candidates.extend(group)
         plan.candidates.sort(key=Candidate.sort_key)
         return plan
@@ -175,7 +189,7 @@ class Scheduler:
                 if need <= status.remaining:
                     candidate.tier = TIER_QUOTA if not hourly else TIER_CREDITS
                     candidate.quota, candidate.quota_rate = policy, rate
-                elif not hourly:
+                elif not hourly or policy.hard:
                     plan.rejected.append(f"{label}: {_quota_reason(policy, status, need)}")
                     continue
                 else:
@@ -210,24 +224,6 @@ class Scheduler:
         best = plan.candidates[0]
         return best.provider, best.offer
 
-    async def _busy_volumes(self, workload: Workload, call_id: str | None) -> list[str]:
-        """Writable volumes of ``workload`` that another running job writes."""
-        busy: list[str] = []
-        for volume in workload.volumes:
-            if volume.read_only:
-                continue
-            writers = [r for r in self.store.volume_writers(volume.name) if r.call_id != call_id]
-            if writers:  # states change only when polled: refresh before declaring the volume taken
-                for name in {r.provider for r in writers}:
-                    try:
-                        await self._refresh_unfinished(get_provider(name, self.config))
-                    except Exception as exc:
-                        log.debug("Could not refresh %s: %s", name, exc)
-                writers = [r for r in self.store.volume_writers(volume.name) if r.call_id != call_id]
-            if writers:
-                busy.append(f"{volume.name} (written by {writers[0].job_id})")
-        return busy
-
     async def submit(
         self,
         workload: Workload,
@@ -239,23 +235,18 @@ class Scheduler:
     ) -> tuple[Provider, JobHandle]:
         """Submit ``workload`` to the best candidate. ``call_id`` groups the attempts of one call."""
         waited = False
+        keys = jobcontext.volume_keys(workload, self.config)
         while True:
-            plan = await self.plan(workload.resources, provider, exclude)
-            busy_volumes = await self._busy_volumes(workload, call_id)
-            if not plan.candidates and not plan.busy:
-                break  # nothing will free up: fail below
-            if plan.candidates and not busy_volumes:
-                break
+            plan = await self.plan(workload.resources, provider, exclude, keys)
+            if plan.candidates or not plan.busy:
+                break  # a candidate, or nothing will free up (fail below)
             if not waited:
-                reason = f"volume {', '.join(busy_volumes)}" if busy_volumes else "all eligible providers are at their concurrency limit"
-                log.info("Waiting to submit %s: %s", workload.name, reason)
+                log.info("Waiting to submit %s: all eligible providers are at their concurrency limit", workload.name)
                 waited = True
             await asyncio.sleep(self.config.poll_interval)
         if not plan.candidates:
             raise NoEligibleOfferError(f"No eligible offer for {workload.name}:\n  {plan.explain()}")
 
-        storage = jobcontext.shared_storage(self.config)
-        writable = [v.name for v in workload.volumes if not v.read_only]
         unsupported: dict[str, str] = {}
         failures: list[str] = []
         for candidate in plan.candidates:
@@ -267,7 +258,7 @@ class Scheduler:
                 attached = await jobcontext.attach(
                     workload,
                     provider=candidate.provider,
-                    storage=storage,
+                    config=self.config,
                     call_id=call_id or job_id,
                     job_id=job_id,
                     attempt=attempt,
@@ -286,7 +277,6 @@ class Scheduler:
                 quota_rate=candidate.quota_rate,
                 call_id=call_id,
                 attempt=attempt,
-                writable_volumes=writable,
             )
             try:
                 handle = await candidate.provider.submit(attached, job_id, candidate.offer)

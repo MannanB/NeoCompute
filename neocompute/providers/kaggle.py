@@ -108,7 +108,7 @@ class KaggleProvider(Provider):
         if importlib.util.find_spec("kaggle") is None:
             return "not installed (pip install 'neocompute[kaggle]')"
         if not _credentials_present():
-            return "no credentials (create a token at https://www.kaggle.com/settings/api)"
+            return "no credentials (run `nc login kaggle`)"
         return None
 
     def _client(self) -> Any:
@@ -135,7 +135,7 @@ class KaggleProvider(Provider):
             gpu=True,
             custom_images=self.enable_internet,
             code_mounts=True,
-            volumes=False,
+            volumes=True,  # source volumes, rebuilt each job; writable ones need secrets Kaggle cannot take
             secrets=False,
             cancellation=False,
             logs=True,

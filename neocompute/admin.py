@@ -56,7 +56,6 @@ def job_dict(record: JobRecord) -> dict[str, Any]:
         "reserved": record.reserved if not record.state.is_terminal else 0.0,
         "timeout": record.timeout,
         "duration_seconds": duration,
-        "volumes": record.writable_volumes,
         "created_at": _iso(record.created_at),
         "updated_at": _iso(record.updated_at),
         "finished_at": _iso(record.finished_at),

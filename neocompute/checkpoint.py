@@ -17,9 +17,11 @@ saved::
 
 Process state is never migrated: the new attempt starts the function from
 the beginning, and resuming is up to the function. Checkpoints are pickled
-with cloudpickle and live under ``<storage>/checkpoints/<call_id>/``. They
-need storage the job can reach; without it ``save`` warns once and does
-nothing, and ``load`` returns ``default``. Outside a job, the same applies.
+with cloudpickle and live under ``checkpoints/<call_id>/`` in your home
+storage, so any provider can resume them; without a home they stay in the
+provider's own storage, and only a retry on the same provider resumes. With
+neither, ``save`` warns once and does nothing, and ``load`` returns
+``default``. Outside a job, the same applies.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ def _location() -> tuple[Any, str] | None:
             where = "outside a neocompute job" if ctx is None else "storage this provider can reach is not configured"
             warnings.warn(f"neocompute checkpoints are disabled: {where}", RuntimeWarning, stacklevel=3)
         return None
-    return context._fs(ctx.checkpoint_url, ctx.options)
+    return context._fs(ctx.checkpoint_url, ctx.checkpoint_options)
 
 
 def _mark() -> None:

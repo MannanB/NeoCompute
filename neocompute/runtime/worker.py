@@ -20,9 +20,9 @@ Job directory protocol:
   ``traceback``, ``exception``).
 
 Stages: ``prepare`` (environment setup and volume download; an
-infrastructure problem), ``load``, ``execute`` and ``serialize``
-(application problems), and ``commit`` (writing changed volumes back after
-the function returned).
+infrastructure problem), ``build`` (a volume's source function raised),
+``load``, ``execute`` and ``serialize`` (application problems), and
+``commit`` (the final commit of writable volumes).
 
 ``context.json`` (optional) names the logical call, the volumes to sync and
 the checkpoint location; see ``neocompute.runtime.context``.
@@ -49,7 +49,7 @@ import traceback
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from neocompute.runtime import context, serialization
+from neocompute.runtime import context, serialization, volumes
 from neocompute.runtime.paths import ENV_PATH_MAP
 
 PAYLOAD_FILE = "payload.pkl"
@@ -150,6 +150,9 @@ def run(job_dir: Path) -> int:
     result_path = job_dir / RESULT_FILE
     try:
         prepare(job_dir)
+    except volumes.SourceBuildError as exc:  # the user's source function raised
+        _write(result_path, serialization.dumps(_failure("build", exc.__cause__ or exc)))
+        return 1
     except BaseException as exc:
         _write(result_path, serialization.dumps(_failure("prepare", exc)))
         return 1
@@ -160,13 +163,18 @@ def run(job_dir: Path) -> int:
         _write(result_path, serialization.dumps(_failure("load", exc)))
         return 1
 
+    ctx = context.current()
     try:
         value = fn(*args, **kwargs)
     except BaseException as exc:  # includes SystemExit raised by user code
+        if ctx is not None:  # keep what the function wrote, as a container shutdown would
+            try:
+                ctx.finish()
+            except Exception as commit_exc:
+                print(f"[neocompute] could not commit volumes: {commit_exc}", flush=True)
         _write(result_path, serialization.dumps(_failure("execute", exc)))
         return 1
 
-    ctx = context.current()
     try:
         data = serialization.dumps({"ok": True, "value": value, "checkpointed": bool(ctx and ctx.checkpointed)})
     except BaseException as exc:
@@ -175,7 +183,7 @@ def run(job_dir: Path) -> int:
 
     if ctx is not None:
         try:
-            ctx.commit()
+            ctx.finish()
         except BaseException as exc:
             _write(result_path, serialization.dumps(_failure("commit", exc)))
             return 1

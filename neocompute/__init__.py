@@ -20,7 +20,6 @@ _EXPORTS: dict[str, str] = {
     "Volume": "neocompute.api.volume",
     "VolumeInfo": "neocompute.api.volume",
     "list_volumes": "neocompute.api.volume",
-    "VolumeConflictError": "neocompute.runtime.context",
     "GPU": "neocompute.core.resources",
     "ResourceSpec": "neocompute.core.resources",
     "ComputeOffer": "neocompute.core.resources",
@@ -36,6 +35,8 @@ _EXPORTS: dict[str, str] = {
     "resolve_path": "neocompute.runtime.paths",
     "quotas": "neocompute.api.quotas",
     "plan": "neocompute.api.quotas",
+    "login": "neocompute.credentials",
+    "LoginResult": "neocompute.credentials",
     "QuotaStatus": "neocompute.core.quota",
     "QuotaPolicy": "neocompute.core.quota",
     "ArtifactRef": "neocompute.storage",
@@ -81,7 +82,6 @@ if TYPE_CHECKING:
     from neocompute.api.quotas import plan, quotas
     from neocompute import checkpoint
     from neocompute.api.volume import Volume, VolumeInfo, list_volumes
-    from neocompute.runtime.context import VolumeConflictError
     from neocompute.config import Config, configure, get_config
     from neocompute.core.quota import QuotaPolicy, QuotaStatus
     from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
@@ -98,5 +98,6 @@ if TYPE_CHECKING:
         RemoteError,
         UnsupportedCapabilityError,
     )
+    from neocompute.credentials import LoginResult, login
     from neocompute.runtime.paths import resolve_path
     from neocompute.storage import ArtifactRef, ArtifactStore, open_storage

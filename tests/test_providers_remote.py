@@ -128,6 +128,7 @@ class FakeHfApi:
 def hf(tmp_path):
     api = FakeHfApi(tmp_path)
     storage = Storage((tmp_path / "bucket").as_uri(), auto_mkdir=True)
+    store = Storage((tmp_path / "hf-store").as_uri(), auto_mkdir=True)
 
     class FakeHF(HuggingFaceProvider):
         name = "hf-fake"
@@ -138,7 +139,7 @@ def hf(tmp_path):
 
         @classmethod
         def from_config(cls, options, config):
-            return cls(config.state_dir / "hf", storage=storage, api=api, **options)
+            return cls(config.state_dir / "hf", storage=storage, store_storage=store, api=api, **options)
 
     register_provider("hf-fake", FakeHF)
     return api

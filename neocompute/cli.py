@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from neocompute import __version__, admin
@@ -24,12 +25,12 @@ from neocompute.errors import ComputeError, JobNotFoundError
 
 app = typer.Typer(
     name="neocompute",
-    help="Run Python functions on free compute first. Manage jobs, quotas, volumes and the dashboard.",
+    help="Manage jobs, quotas, volumes and the dashboard.",
     no_args_is_help=True,
     add_completion=False,
     rich_markup_mode="rich",
 )
-volumes_app = typer.Typer(help="Snapshot volumes shared across providers.", no_args_is_help=True)
+volumes_app = typer.Typer(help="Writable volumes in your home storage (or on this machine).", no_args_is_help=True)
 config_app = typer.Typer(help="Show or create the configuration file.", no_args_is_help=True)
 app.add_typer(volumes_app, name="volumes")
 app.add_typer(config_app, name="config")
@@ -163,8 +164,6 @@ def status(identifier: str = typer.Argument(..., help="A job id or call id."), a
     if detail.get("quota"):
         used = detail["consumed"] if detail["consumed"] is not None else detail["reserved"]
         table.add_row("quota", f"{detail['quota']}: {used:.3f}")
-    if detail.get("volumes"):
-        table.add_row("writes", ", ".join(detail["volumes"]))
     table.add_row("created", f"{detail['created_at']} ({_ago(detail['created_at'])})")
     console.print(table)
     if len(detail["attempts"]) > 1:
@@ -280,6 +279,50 @@ def providers(
 
 
 @app.command()
+def login(
+    provider: Optional[str] = typer.Argument(None, help="Provider to log in to; omit to see every provider's status."),
+    force: bool = typer.Option(False, "--force", "-f", help="Replace existing credentials without asking."),
+) -> None:
+    """Save a provider's credentials (asks for the token or key to paste)."""
+    from neocompute import credentials as lg
+    from neocompute.providers import provider_availability
+
+    methods = lg.login_methods()
+    if provider is None:
+        table = Table(box=None, header_style="bold dim")
+        for column in ("PROVIDER", "LOGGED IN", "HOW"):
+            table.add_column(column, no_wrap=column != "HOW", overflow="fold")
+        for name, method in methods.items():
+            found = lg.logged_in(name)
+            how = method.command or f"nc login {name}"
+            table.add_row(name, f"[green]{escape(found)}[/]" if found else "[dim]no[/]", f"[dim]{escape(how)}[/]")
+        console.print(table)
+        return
+    if provider not in methods:
+        _fail(f"Unknown provider {provider!r}; expected one of: {', '.join(methods)}")
+    method = methods[provider]
+    found = lg.logged_in(provider)
+    if method.instructions:
+        console.print(escape(method.instructions))
+        if found:
+            console.print(f"[dim]Found existing credentials: {escape(found)}.[/]")
+        return
+    if found and not force and not typer.confirm(f"{provider} credentials already exist ({found}). Replace them?"):
+        raise typer.Exit(1)
+    if method.url:
+        console.print(f"Get one at {escape(method.url)}")
+    values = {f.name: typer.prompt(f.prompt, hide_input=f.secret) for f in method.fields}
+    try:
+        result = lg.login(provider, **values)
+    except (ValueError, TypeError, ComputeError) as exc:
+        _fail(str(exc))
+    console.print(f"[green]{escape(result.message)}[/]" + (f" [dim]({escape(result.saved_to)})[/]" if result.saved_to else ""))
+    reason = provider_availability(provider)
+    if reason:
+        console.print(f"[yellow]{provider} is not usable yet:[/] {escape(reason)}")
+
+
+@app.command()
 def quotas(as_json: bool = typer.Option(False, "--json")) -> None:
     """Show free allowances: used, held by running jobs, and left."""
     rows = _run(admin.quotas_overview())
@@ -347,7 +390,7 @@ def dashboard(
 
 @volumes_app.command("list")
 def volumes_list(as_json: bool = typer.Option(False, "--json")) -> None:
-    """List volumes in the configured storage."""
+    """List writable volumes."""
     rows = admin.volumes_overview()
     if as_json:
         _print_json(rows)
@@ -356,44 +399,52 @@ def volumes_list(as_json: bool = typer.Option(False, "--json")) -> None:
         console.print("[dim]No volumes yet.[/]")
         return
     table = Table(box=None, header_style="bold dim")
-    for column in ("VOLUME", "VERSION", "SIZE", "UPDATED", "WRITER"):
+    for column in ("VOLUME", "FILES", "SIZE", "UPDATED"):
         table.add_column(column)
     for v in rows:
-        table.add_row(v["name"], str(v["version"]), f"{v['size'] / 1e6:.1f} MB", _ago(v["updated_at"]), v["writer"] or "-")
+        table.add_row(v["name"], str(v["files"]), f"{v['bytes'] / 1e6:.1f} MB", _ago(v["updated_at"]))
     console.print(table)
 
 
-@volumes_app.command("upload")
-def volumes_upload(name: str, source: Path = typer.Argument(..., exists=True, file_okay=False)) -> None:
-    """Replace a volume's contents with a local directory."""
+@volumes_app.command("ls")
+def volumes_ls(name: str, path: str = typer.Argument("")) -> None:
+    """List the files in a volume."""
     from neocompute.api.volume import Volume
 
-    console.print(f"{name}: version {Volume(name).upload(source)}")
+    for item in Volume(name).ls(path):
+        console.print(item)
+
+
+@volumes_app.command("upload")
+def volumes_upload(name: str, source: Path = typer.Argument(..., exists=True), path: str = typer.Argument("")) -> None:
+    """Add a local file or directory to a volume (at PATH), replacing files with the same names."""
+    from neocompute.api.volume import Volume
+
+    console.print(f"{name}: uploaded {Volume(name).upload(source, path)} files")
 
 
 @volumes_app.command("download")
-def volumes_download(name: str, dest: Path, version: Optional[int] = typer.Option(None)) -> None:
-    """Extract a volume (latest version by default) into a local directory."""
+def volumes_download(name: str, dest: Path, path: str = typer.Argument("")) -> None:
+    """Copy a volume (or PATH in it) into a local directory."""
     from neocompute.api.volume import Volume
 
-    console.print(f"{name}: wrote version {Volume(name).download(dest, version)} to {dest}")
+    console.print(f"{name}: wrote {Volume(name).download(dest, path)} files to {dest}")
 
 
-@volumes_app.command("files")
-def volumes_files(name: str) -> None:
-    """List the files in a volume's latest snapshot."""
+@volumes_app.command("rm")
+def volumes_rm(name: str, paths: list[str]) -> None:
+    """Delete files from a volume."""
     from neocompute.api.volume import Volume
 
-    for path in Volume(name).files():
-        console.print(path)
+    Volume(name).remove(*paths)
 
 
 @volumes_app.command("delete")
 def volumes_delete(name: str, yes: bool = typer.Option(False, "--yes", "-y")) -> None:
-    """Delete every snapshot of a volume."""
+    """Delete a whole volume and its history."""
     from neocompute.api.volume import Volume
 
-    if not yes and not typer.confirm(f"Delete volume {name!r} and all its snapshots?"):
+    if not yes and not typer.confirm(f"Delete volume {name!r} and all its history?"):
         raise typer.Exit(1)
     Volume(name).delete()
     console.print(f"Deleted {name}.")
@@ -408,7 +459,7 @@ _TEMPLATE = """\
 provider = "auto"          # or "local", "kaggle", "modal", ...
 free_only = true           # never spend money
 # auto_providers = ["local", "kaggle", "modal"]
-# storage = "s3://my-bucket/neocompute"   # needed for volumes and checkpoints on remote providers
+# home = "hf://buckets/me/neocompute"     # shared writable volumes and checkpoints (or gs://, s3://)
 # max_attempts = 3                       # failover after infrastructure failures
 
 # [providers.kaggle]
@@ -425,6 +476,9 @@ free_only = true           # never spend money
 # credit_usd = 300
 # credit_as_of = "2026-12-01"
 # credit_expires = "2027-03-01"
+
+# [providers.colab]                      # paid compute units only; needs the Colab CLI
+# runtimes = ["t4", "l4", "a100"]
 """
 
 
