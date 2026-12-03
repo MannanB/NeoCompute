@@ -289,7 +289,7 @@ class ModalProvider(Provider):
         self.calls_dir.mkdir(parents=True, exist_ok=True)
         if result is not None:
             result_path.write_bytes(pickle.dumps(result))
-        status_path.write_text(_status_json(status))
+        status_path.write_text(_status_json(status), encoding="utf-8")
         return status
 
     async def status(self, handle: JobHandle) -> JobStatus:
@@ -297,7 +297,7 @@ class ModalProvider(Provider):
 
         _, status_path, cancel_path = self._paths(handle.job_id)
         if status_path.exists():
-            return JobStatus.model_validate_json(status_path.read_text())
+            return JobStatus.model_validate_json(status_path.read_text(encoding="utf-8"))
         call = modal.FunctionCall.from_id(handle.provider_job_id)
         try:
             result = await call.get.aio(timeout=0)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -46,10 +47,15 @@ def home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() and ~ use on Windows
+    # Never let a test write next to real credentials.
+    assert Path.home() == home and Path("~").expanduser() == home
     return home
 
 
 def private(path) -> bool:
+    if os.name == "nt":  # no POSIX modes; the user profile's own permissions keep it private
+        return path.is_file()
     return stat.S_IMODE(path.stat().st_mode) == 0o600
 
 

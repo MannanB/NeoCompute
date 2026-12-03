@@ -91,6 +91,8 @@ def _safe_dest(root: Path, relative: str) -> Path:
 
 
 def _mode(path: Path) -> int:
+    if os.name == "nt":  # no executable bit (os.access says every file is executable)
+        return 0o644
     return 0o755 if os.access(path, os.X_OK) else 0o644
 
 
@@ -135,7 +137,7 @@ def publish_build(src: Path, fs: Any, build_root: str, info: dict[str, Any]) -> 
         tmp = final.parent / f".{final.name}.tmp-{uuid.uuid4().hex[:8]}"
         (tmp / FILES).parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src, tmp / FILES, symlinks=False)
-        (tmp / READY).write_text(json.dumps(info))
+        (tmp / READY).write_text(json.dumps(info), encoding="utf-8")
         try:
             os.rename(tmp, final)
         except OSError:  # someone else published it first
@@ -248,7 +250,7 @@ def mount_source(spec: dict[str, Any], dest: Path, job_dir: Path) -> Path:
             files = walk_files(tmp / FILES)
             info = {**describe, "seconds": seconds, "files": len(files), "built_at": time.time(),
                     "bytes": sum(p.stat().st_size for _, p in files)}  # fmt: skip
-            (tmp / READY).write_text(json.dumps(info))
+            (tmp / READY).write_text(json.dumps(info), encoding="utf-8")
             try:
                 os.rename(tmp, final)
             except OSError:  # another job finished the same build first
@@ -268,8 +270,18 @@ def mount_source(spec: dict[str, Any], dest: Path, job_dir: Path) -> Path:
 # Writable volumes
 
 
+_last_stamp = 0
+_stamp_lock = threading.Lock()
+
+
 def _entry_name() -> str:
-    return f"{time.time_ns():020d}-{uuid.uuid4().hex[:12]}.json"
+    """Log entry names sort by time. Strictly increasing within a process, so one job's commits
+    keep their order even where the clock is coarse (about 15 ms on Windows before Python 3.13)."""
+    global _last_stamp
+    with _stamp_lock:
+        _last_stamp = max(time.time_ns(), _last_stamp + 1)
+        stamp = _last_stamp
+    return f"{stamp:020d}-{uuid.uuid4().hex[:12]}.json"
 
 
 class VolumeLog:
@@ -324,7 +336,12 @@ class VolumeLog:
         if _is_local(self.fs):  # object stores write atomically; a local copy needs a rename
             tmp = f"{target}.tmp-{uuid.uuid4().hex[:8]}"
             self.fs.put_file(str(path), tmp)
-            os.replace(tmp, target)
+            try:
+                os.replace(tmp, target)
+            except PermissionError:  # Windows: another writer holds the same blob open; it has the same content
+                if not os.path.exists(target):
+                    raise
+                os.remove(tmp)
         else:
             self.fs.put_file(str(path), target)
 

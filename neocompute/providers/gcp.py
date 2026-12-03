@@ -440,11 +440,11 @@ class GcpProvider(Provider):
     async def _skus(self) -> list[dict[str, Any]]:
         path = self._cache_file()
         if path.exists() and time.time() - path.stat().st_mtime < _CATALOG_TTL:
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding="utf-8"))
         skus = await asyncio.to_thread(self.api.list_skus)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(skus))
+        tmp.write_text(json.dumps(skus), encoding="utf-8")
         tmp.replace(path)
         return skus
 

@@ -49,7 +49,7 @@ def main() -> None:
             code = child.wait()
 
     tmp = exit_file + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"exit_code": code, "timed_out": timed_out, "finished_at": time.time()}, f)
     os.replace(tmp, exit_file)
 

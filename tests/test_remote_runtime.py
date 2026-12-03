@@ -75,6 +75,7 @@ def test_job_files_and_runtime_archive(tmp_path):
     assert reqs[0].startswith("cloudpickle==") and reqs.count("fsspec") == 1
 
 
+@pytest.mark.skipif(os.name == "nt", reason="on Windows mounts always go in the job directory (tested below)")
 def test_bootstrap_inline_runs_from_runtime_zip(tmp_path):
     target = str(tmp_path / "placed")  # writable: mount lands at its real path
     files = bundle.job_files(make_workload(tmp_path, target))

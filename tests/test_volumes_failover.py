@@ -72,7 +72,7 @@ def test_writable_volume_without_home_lives_on_the_provider(tmp_path):
     def append(word):
         path = nc.resolve_path("/data/words.txt")
         text = path.read_text() if path.exists() else ""
-        path.write_text(text + word + "\n")
+        path.write_bytes((text + word + "\n").encode())  # bytes: Windows text mode would write \r\n
         return path.read_text().split()
 
     assert vol.ls() == []

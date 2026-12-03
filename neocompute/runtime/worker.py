@@ -94,7 +94,9 @@ def _extract_mount(job_dir: Path, mount: dict[str, Any]) -> tuple[str, Path]:
     """Place a code mount at its target, or inside the job directory if the target is not writable."""
     target = mount["target"]
     data = _read_ref(job_dir, mount["archive"])
-    candidates = [Path(target), job_dir / FS_DIR / PurePosixPath(target).relative_to("/")]
+    inside = job_dir / FS_DIR / PurePosixPath(target).relative_to("/")
+    # On Windows a target like /src would land at the drive root (C:\\src): always use the job directory.
+    candidates = [inside] if os.name == "nt" else [Path(target), inside]
     last_error: Exception | None = None
     for dest in candidates:
         try:
@@ -129,7 +131,7 @@ def _read_ref(job_dir: Path, ref: str) -> bytes:
 def prepare(job_dir: Path) -> None:
     """Apply ``manifest.json`` (environment variables, code mounts) and ``context.json`` (volumes)."""
     manifest_path = job_dir / MANIFEST_FILE
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     os.environ.update(manifest.get("env", {}))
     path_map = json.loads(os.environ.get(ENV_PATH_MAP, "{}"))
     for mount in manifest.get("mounts", []):

@@ -135,7 +135,7 @@ def load(job_dir: Path) -> JobContext | None:
         _current = None
         os.environ.pop(ENV_CONTEXT, None)
         return None
-    _current = JobContext(json.loads(path.read_text()))
+    _current = JobContext(json.loads(path.read_text(encoding="utf-8")))
     os.environ[ENV_CONTEXT] = str(path)
     return _current
 
@@ -146,7 +146,7 @@ def current() -> JobContext | None:
     if _current is None and os.environ.get(ENV_CONTEXT):
         path = Path(os.environ[ENV_CONTEXT])
         if path.exists():
-            _current = JobContext(json.loads(path.read_text()))
+            _current = JobContext(json.loads(path.read_text(encoding="utf-8")))
     return _current
 
 

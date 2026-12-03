@@ -360,14 +360,14 @@ class ColabProvider(Provider):
 
     def _read_json(self, path: Path) -> dict[str, Any]:
         try:
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
     def _write_json(self, path: Path, data: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data))
+        tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(path)
 
     def units_per_hour(self, runtime: str) -> float:
@@ -612,7 +612,7 @@ class ColabProvider(Provider):
             return
         path = self._log_file(handle.job_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
 
     async def _tail(self, handle: JobHandle) -> str:
         cell = _cell(_TAIL, job_dir=self._job_dir(handle.job_id), limit=_LOG_CHARS, marker=MARKER)
@@ -632,7 +632,7 @@ class ColabProvider(Provider):
     async def logs(self, handle: JobHandle) -> str:
         saved = self._log_file(handle.job_id)
         if saved.exists():
-            return saved.read_text()
+            return saved.read_text(encoding="utf-8")
         if "result" in self._read_state(handle.job_id):
             return ""
         try:

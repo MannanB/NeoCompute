@@ -93,7 +93,7 @@ def _credentials_file() -> Path:
 def stored_credentials(provider: str) -> dict[str, str]:
     """Values ``login`` kept for ``provider`` in ``<state_dir>/credentials.json`` (only providers whose SDK has no file)."""
     try:
-        data = json.loads(_credentials_file().read_text())
+        data = json.loads(_credentials_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     value = data.get(provider)
@@ -103,7 +103,7 @@ def stored_credentials(provider: str) -> dict[str, str]:
 def _store(provider: str, values: dict[str, str]) -> Path:
     path = _credentials_file()
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
     data[provider] = values

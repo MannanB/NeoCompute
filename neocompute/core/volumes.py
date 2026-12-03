@@ -113,7 +113,7 @@ def local_digest(path: Path, state_dir: Path) -> str:
 
     cache_file = state_dir / "volume-digests.json"
     try:
-        cache = json.loads(cache_file.read_text())
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
     signature = _signature(path)
@@ -124,7 +124,7 @@ def local_digest(path: Path, state_dir: Path) -> str:
     cache[str(path)] = {"signature": signature, "digest": digest}
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cache))
+    tmp.write_text(json.dumps(cache), encoding="utf-8")
     tmp.replace(cache_file)
     return digest
 

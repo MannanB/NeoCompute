@@ -214,8 +214,8 @@ class KaggleProvider(Provider):
 
         def _push() -> Any:
             with tempfile.TemporaryDirectory(prefix="neocompute-kaggle-") as folder:
-                Path(folder, SCRIPT_FILE).write_text(script)
-                Path(folder, "kernel-metadata.json").write_text(json.dumps(metadata))
+                Path(folder, SCRIPT_FILE).write_text(script, encoding="utf-8")
+                Path(folder, "kernel-metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
                 return self._client().kernels_push(
                     folder,
                     timeout=str(workload.resources.timeout),

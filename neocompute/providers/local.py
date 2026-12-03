@@ -209,7 +209,9 @@ class LocalProvider(Provider):
         if config.storage is None:
             options.setdefault("storage_dir", config.state_dir / "storage")
         elif "://" not in config.storage or config.storage.startswith("file://"):
-            options.setdefault("storage_dir", config.storage.removeprefix("file://"))
+            from neocompute.storage import local_path
+
+            options.setdefault("storage_dir", local_path(config.storage))
         return cls(root, **options)
 
     # Discovery
@@ -295,7 +297,7 @@ class LocalProvider(Provider):
         job_dir = self.jobs_dir / job_id
         pid_file = job_dir / PID_FILE
         if pid_file.exists():  # already submitted: do not start it twice
-            return self._handle(job_id, job_dir, int(pid_file.read_text()), workload.name)
+            return self._handle(job_id, job_dir, int(pid_file.read_text(encoding="utf-8")), workload.name)
         job_dir.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -336,7 +338,7 @@ class LocalProvider(Provider):
         # Reap the launcher as soon as it exits, even if nobody polls this job.
         threading.Thread(target=proc.wait, name=f"reap-{job_id}", daemon=True).start()
         self._procs[job_id] = proc
-        pid_file.write_text(str(proc.pid))
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
         return self._handle(job_id, job_dir, proc.pid, workload.name)
 
     def _materialize(self, job_dir: Path, workload: Workload) -> dict[str, str]:
@@ -424,7 +426,7 @@ class LocalProvider(Provider):
         exit_file = job_dir / EXIT_FILE
         if not exit_file.exists():
             return None
-        info = json.loads(exit_file.read_text())
+        info = json.loads(exit_file.read_text(encoding="utf-8"))
         code = int(info["exit_code"])
         if info.get("timed_out"):
             return JobStatus(state=JobState.FAILED, failure=FailureKind.TIMEOUT, exit_code=code, message="timed out")

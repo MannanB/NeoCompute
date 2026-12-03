@@ -502,7 +502,7 @@ def config_init(force: bool = typer.Option(False, help="Overwrite an existing fi
     if path.exists() and not force:
         _fail(f"{path} exists; use --force to overwrite")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_TEMPLATE)
+    path.write_text(_TEMPLATE, encoding="utf-8")
     console.print(f"Wrote {path}")
 
 

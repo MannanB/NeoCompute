@@ -69,7 +69,7 @@ _START_GRACE = 900.0  # seconds an instance may take to reach RUNNING before the
 
 def _token_from_disk() -> str | None:
     path = Path.home() / ".thunder" / "token"
-    return path.read_text().strip() if path.exists() else None
+    return path.read_text(encoding="utf-8").strip() if path.exists() else None
 
 
 class ThunderApi:
@@ -248,14 +248,14 @@ class ThunderProvider(Provider):
 
     def _read_state(self, job_id: str) -> dict[str, Any]:
         path = self._state_file(job_id)
-        return json.loads(path.read_text()) if path.exists() else {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def _write_state(self, job_id: str, **fields: Any) -> dict[str, Any]:
         state = {**self._read_state(job_id), **fields}
         path = self._state_file(job_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state))
+        tmp.write_text(json.dumps(state), encoding="utf-8")
         tmp.replace(path)
         return state
 
@@ -288,7 +288,7 @@ class ThunderProvider(Provider):
         key = self._key_file(job_id)
         key.parent.mkdir(parents=True, exist_ok=True)
         key.touch(mode=0o600)
-        key.write_text(created["key"])
+        key.write_text(created["key"], encoding="utf-8")
         env = {"PYTHONUNBUFFERED": "1", **workload.env, **storage.remote_secrets(), **workload.secrets}
         self._write_state(
             job_id,
@@ -359,7 +359,7 @@ class ThunderProvider(Provider):
             _, log = await asyncio.to_thread(self._ssh, host, self._key_file(handle.job_id), f"tail -c 1000000 ~/{_LOG_FILE}", 60)
             log_path = self.root / "logs" / f"{handle.job_id}.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_path.write_text(log)
+            log_path.write_text(log, encoding="utf-8")
         if exit_code == 0:
             status = JobStatus(state=JobState.SUCCEEDED, exit_code=0, runtime_seconds=runtime)
         elif exit_code == 124:
@@ -399,7 +399,7 @@ class ThunderProvider(Provider):
     async def logs(self, handle: JobHandle) -> str:
         saved = self.root / "logs" / f"{handle.job_id}.log"
         if saved.exists():
-            return saved.read_text()
+            return saved.read_text(encoding="utf-8")
         instance = await self._instance(handle.provider_job_id)
         if not instance or not instance.get("ip") or not self._key_file(handle.job_id).exists():
             return ""
