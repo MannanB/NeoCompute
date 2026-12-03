@@ -6,7 +6,6 @@ import asyncio
 import functools
 import logging
 import pickle
-import sys
 from pathlib import Path
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
@@ -48,8 +47,7 @@ log = logging.getLogger("neocompute")
 
 
 def _add_note(exc: BaseException, note: str) -> None:
-    if sys.version_info >= (3, 11):
-        exc.add_note(note)
+    exc.add_note(note)
 
 
 def _call_file(call_id: str) -> Path:
@@ -269,8 +267,7 @@ class FunctionCall(Generic[R]):
                 remote_traceback=result["traceback"],
                 job_id=self.job_id,
             )
-        if sys.version_info >= (3, 11):
-            exc.add_note(note)
+        exc.add_note(note)
         return exc
 
     async def status_async(self) -> JobStatus:

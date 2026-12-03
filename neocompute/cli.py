@@ -1,4 +1,4 @@
-"""Command line: ``neocompute`` (also installed as ``nc`` and ``ncpt``).
+"""Command line: ``ncpt`` (or ``python -m neocompute``).
 
 Runs in its own process, so it reads configuration from the config file
 (``~/.neocompute/config.toml``) and ``NEOCOMPUTE_*`` environment variables.
@@ -24,7 +24,7 @@ from neocompute.config import config_path, configure, get_config
 from neocompute.errors import ComputeError, JobNotFoundError
 
 app = typer.Typer(
-    name="neocompute",
+    name="ncpt",
     help="Manage jobs, quotas, volumes and the dashboard.",
     no_args_is_help=True,
     add_completion=False,
@@ -294,7 +294,7 @@ def login(
             table.add_column(column, no_wrap=column != "HOW", overflow="fold")
         for name, method in methods.items():
             found = lg.logged_in(name)
-            how = method.command or f"nc login {name}"
+            how = method.command or f"ncpt login {name}"
             table.add_row(name, f"[green]{escape(found)}[/]" if found else "[dim]no[/]", f"[dim]{escape(how)}[/]")
         console.print(table)
         return

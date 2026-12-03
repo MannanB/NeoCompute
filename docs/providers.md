@@ -1,11 +1,11 @@
 # Providers
 
-A provider is somewhere neocompute can run a job. Each one describes its **offers** (hardware, price, which allowance it draws from) and its **capabilities** (GPU, custom images, volumes, secrets, cancel, logs, maximum timeout). The scheduler matches a job against both. If a job needs something a provider can't do, the provider is skipped, with the reason shown in `nc plan`. It never quietly does something different.
+A provider is somewhere neocompute can run a job. Each one describes its **offers** (hardware, price, which allowance it draws from) and its **capabilities** (GPU, custom images, volumes, secrets, cancel, logs, maximum timeout). The scheduler matches a job against both. If a job needs something a provider can't do, the provider is skipped, with the reason shown in `ncpt plan`. It never quietly does something different.
 
 ```bash
-nc providers            # usable here? if not, why
-nc providers --offers   # plus hardware and prices
-nc login                # credentials for each provider
+ncpt providers          # usable here? if not, why
+ncpt providers --offers # plus hardware and prices
+ncpt login              # credentials for each provider
 ```
 
 ## Contents
@@ -57,13 +57,13 @@ With `free_only = true` (the default):
 
 Colab is the exception: its allowance is *hard*. A job runs only if the compute unit balance covers it, even with `free_only` off, because Colab must never drop to the free tier mid-job (see [colab](#colab)).
 
-Allowances that the provider doesn't report are tracked locally from the jobs neocompute ran. `nc quotas` shows them and says which numbers come from the provider and which from local tracking.
+Allowances that the provider doesn't report are tracked locally from the jobs neocompute ran. `ncpt quotas` shows them and says which numbers come from the provider and which from local tracking.
 
 ## Logging in
 
-`nc login PROVIDER` asks for what's needed and saves it where the provider's own SDK looks, so the provider's own CLI sees it too. `nc.login(provider, **values)` does the same from Python ([library docs](lib.md#logging-in)). Every file is written with mode 0600.
+`ncpt login PROVIDER` asks for what's needed and saves it where the provider's own SDK looks, so the provider's own CLI sees it too. `nc.login(provider, **values)` does the same from Python ([library docs](lib.md#logging-in)). Every file is written with mode 0600.
 
-| Provider | `nc login` asks for | Python | Saved to | Also read from |
+| Provider | `ncpt login` asks for | Python | Saved to | Also read from |
 | --- | --- | --- | --- | --- |
 | `local` | nothing | — | — | — |
 | `kaggle` | API token, or the contents of `kaggle.json` | `token=` or `username=, key=` | `~/.kaggle/access_token` or `~/.kaggle/kaggle.json` | `KAGGLE_API_TOKEN`, `KAGGLE_USERNAME` + `KAGGLE_KEY`, `$KAGGLE_CONFIG_DIR` |
@@ -119,13 +119,13 @@ Free CPU sessions and a weekly GPU allowance (about 30 hours on 2× T4). Each jo
 
 **Limits**
 - **Python is fixed by Kaggle.** Pickled functions need the same minor version on both sides, so `python_version` (default `"3.12"`) must match yours, or the job is rejected before it's pushed.
-- **No cancel.** Kaggle's API cancels by session id, and a push doesn't return one. `nc cleanup` deletes the kernel.
+- **No cancel.** Kaggle's API cancels by session id, and a push doesn't return one. `ncpt cleanup` deletes the kernel.
 - **No secrets**, so there's no way to give a job storage credentials. Writable volumes and checkpoints are off on Kaggle. Source volumes work, and are rebuilt each job.
 - **The GPU allowance isn't in the API.** neocompute counts its own jobs over a rolling 7 days, which never undercounts against Kaggle's weekly reset. Lower `gpu_hours_per_week` if you also use Kaggle GPUs by hand.
 - Installing packages needs internet access, which Kaggle gives only to phone-verified accounts.
 - The generated script is capped at 1 MB, so large arguments or code mounts are rejected.
 
-**Login**: `nc login kaggle`, then paste a token from <https://www.kaggle.com/settings/api>.
+**Login**: `ncpt login kaggle`, then paste a token from <https://www.kaggle.com/settings/api>.
 
 | Option | Default |
 | --- | --- |
@@ -152,7 +152,7 @@ Serverless containers with a wide range of GPUs. For each distinct environment (
 
 GPUs: T4, L4, A10G, A100-40GB, A100-80GB, L40S, H100, H200, B200 and RTX-PRO-6000, 1 to 8 per container (A10G up to 4).
 
-**Login**: run `modal token new`. `nc login modal` only tells you this.
+**Login**: run `modal token new`. `ncpt login modal` only tells you this.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -167,7 +167,7 @@ Hugging Face Jobs run `python:<version>` on a chosen hardware flavor, billed per
 
 Job files go through your home if it's reachable, otherwise through a private bucket, `<namespace>/neocompute`. That bucket also keeps source volume builds, under `store/`. Your HF token reaches the job as an encrypted job secret.
 
-**Login**: `nc login huggingface`, then paste a token from <https://huggingface.co/settings/tokens>. Use a write token, because it creates the bucket and jobs.
+**Login**: `ncpt login huggingface`, then paste a token from <https://huggingface.co/settings/tokens>. Use a write token, because it creates the bucket and jobs.
 
 | Option | Default |
 | --- | --- |
@@ -189,7 +189,7 @@ Lightning AI Jobs on CPU, T4, L4, L40S, A100 or H100 machines. Prices come from 
 - CPU and memory sizes per machine are approximate.
 - Lightning's own retries are turned off; neocompute does the failover.
 
-**Login**: `nc login lightning`, then paste a service-account key (`lit_sa_…`). Or run `lightning login` to sign in with a browser.
+**Login**: `ncpt login lightning`, then paste a service-account key (`lit_sa_…`). Or run `lightning login` to sign in with a browser.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -265,7 +265,7 @@ Colab's FAQ restricts remote control, use without the notebook UI and "running d
 - A job starts only if the balance covers its full timeout, minus what neocompute's other running Colab jobs could still use. This holds even with `free_only` off, so the account can't fall to the free tier mid-job.
 - With no units, or a balance that can't be read, nothing runs on Colab.
 
-Each job gets its own runtime: `cpu`, `t4`, `l4`, `g4` (RTX PRO 6000), `a100` or `h100`, depending on your plan. A runtime the account can't get (for example H100 without Pro+) is skipped for a day. The runtime is stopped as soon as neocompute sees the job end, and on cancel and cleanup. **A runtime bills while it exists**: if no client was watching when a job ended, run `nc cleanup` or `colab stop`.
+Each job gets its own runtime: `cpu`, `t4`, `l4`, `g4` (RTX PRO 6000), `a100` or `h100`, depending on your plan. A runtime the account can't get (for example H100 without Pro+) is skipped for a day. The runtime is stopped as soon as neocompute sees the job end, and on cancel and cleanup. **A runtime bills while it exists**: if no client was watching when a job ended, run `ncpt cleanup` or `colab stop`.
 
 **Rates**: Colab doesn't publish how many units an hour each runtime uses. The defaults are user measurements, rounded up:
 
@@ -299,13 +299,13 @@ Thunder Compute rents GPU VMs (`t4`, `a100`, `a100xl`, `h100`) by the hour. It h
 2. It starts the bootstrap over SSH (`uv` installs the requested Python) and polls for the exit code.
 3. It **deletes the instance** when the job ends, on cancel and on cleanup.
 
-Billing runs while the instance exists. If no client was watching when the job ended, the instance shuts itself down, which stops compute but may still bill storage until `nc cleanup` deletes it.
+Billing runs while the instance exists. If no client was watching when the job ended, the instance shuts itself down, which stops compute but may still bill storage until `ncpt cleanup` deletes it.
 
 **Paid only.** Thunder has no price API, so set `prices` yourself. Without them the cost is unknown, and offers are rejected even with `free_only` off, unless `allow_unknown_prices` is set.
 
 **Needs a home.** Its credentials are written to the instance over SSH.
 
-**Login**: `nc login thunder`, then paste an API token from the Thunder console.
+**Login**: `ncpt login thunder`, then paste an API token from the Thunder console.
 
 ```toml
 free_only = false

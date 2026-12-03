@@ -108,7 +108,7 @@ class KaggleProvider(Provider):
         if importlib.util.find_spec("kaggle") is None:
             return "not installed (pip install 'neocompute[kaggle]')"
         if not _credentials_present():
-            return "no credentials (run `nc login kaggle`)"
+            return "no credentials (run `ncpt login kaggle`)"
         return None
 
     def _client(self) -> Any:

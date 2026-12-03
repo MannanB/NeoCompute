@@ -1,4 +1,4 @@
-"""`nc.login` and `nc login`: credentials land where each provider's SDK reads them."""
+"""`nc.login` and `ncpt login`: credentials land where each provider's SDK reads them."""
 
 from __future__ import annotations
 

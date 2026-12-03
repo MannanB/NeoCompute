@@ -254,7 +254,7 @@ Application errors, timeouts and cancellations are **not** retried.
 - Every (provider, offer) pair that failed the call is excluded from its later attempts. With `"auto"` the call moves to the next best provider; with a fixed provider it can only move to another of that provider's offers.
 - **Process state is never migrated.** A new attempt starts the function from the beginning, and resuming is up to your code, through [checkpoints](#checkpoints).
 - If no other offer is eligible, the original `InfrastructureError` is raised, with a note explaining why there was no failover.
-- `nc status <call_id>` and the dashboard show every attempt.
+- `ncpt status <call_id>` and the dashboard show every attempt.
 
 ## Errors
 

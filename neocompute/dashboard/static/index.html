@@ -575,7 +575,7 @@ pre.logs {
   function renderQuotas(quotas) {
     const box = $("quotas");
     if (!quotas.length) {
-      box.replaceChildren(el("div", { class: "empty" }, "No free allowances tracked. Kaggle, Modal and others appear here once set up; see ", el("code", { text: "neocompute providers" }), "."));
+      box.replaceChildren(el("div", { class: "empty" }, "No free allowances tracked. Kaggle, Modal and others appear here once set up; see ", el("code", { text: "ncpt providers" }), "."));
       return;
     }
     box.replaceChildren(...quotas.map((q) => {
@@ -779,7 +779,7 @@ pre.logs {
       showError("");
     } catch (e) {
       setLive(false, "Disconnected");
-      showError(e.message.includes("token") ? "This page needs the link printed by `neocompute dashboard` (it carries an access token)." : "Lost contact with the dashboard server: " + e.message);
+      showError(e.message.includes("token") ? "This page needs the link printed by `ncpt dashboard` (it carries an access token)." : "Lost contact with the dashboard server: " + e.message);
     }
   }
   async function refreshSlow(force = false) {

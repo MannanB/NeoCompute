@@ -29,7 +29,7 @@ from your own sessions. Secrets reach the runtime with ``colab upload``, never
 inside executed code (the CLI writes executed code to its history).
 
 A runtime bills while it exists. If no client polls after the job ends, it
-keeps billing until ``neocompute cleanup`` (or ``colab stop``) stops it or
+keeps billing until ``ncpt cleanup`` (or ``colab stop``) stops it or
 Colab reclaims it.
 
 Requires the Colab CLI (``uv tool install google-colab-cli``, Python 3.12+,

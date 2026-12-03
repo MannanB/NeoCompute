@@ -14,7 +14,7 @@ adapter drives the instance API that the ``tnr`` CLI uses
 Billing runs while the instance exists. The instance is deleted when the
 client sees the job end, on ``cancel`` and on ``cleanup``. If no client is
 polling, the instance shuts itself down after the job (``sudo shutdown``),
-which stops compute but may still bill storage until ``neocompute cleanup``
+which stops compute but may still bill storage until ``ncpt cleanup``
 deletes it. Every offer is paid, so ``free_only`` rejects this provider;
 set ``free_only=False`` to use it.
 
@@ -176,7 +176,7 @@ class ThunderProvider(Provider):
     @classmethod
     def availability(cls, options: dict[str, Any]) -> str | None:
         if not (options.get("token") or os.environ.get("TNR_API_TOKEN") or _token_from_disk()):
-            return "no credentials (run `nc login thunder` or set TNR_API_TOKEN)"
+            return "no credentials (run `ncpt login thunder` or set TNR_API_TOKEN)"
         if options.get("ssh") is None and not shutil.which(options.get("ssh_binary", "ssh")):
             return "ssh not found"
         return None

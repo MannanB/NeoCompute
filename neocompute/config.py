@@ -52,13 +52,8 @@ def load_config_file(path: Path | None = None) -> dict[str, Any]:
     path = path or config_path()
     if not path.is_file():
         return {}
-    try:
-        import tomllib
-    except ImportError:  # Python 3.10
-        try:
-            import tomli as tomllib  # type: ignore[no-redef]
-        except ImportError as exc:
-            raise ImportError(f"Reading {path} on Python 3.10 needs `pip install tomli`") from exc
+    import tomllib
+
     with open(path, "rb") as f:
         data = tomllib.load(f)
     return {k: v for k, v in data.items() if not (k in _ENV_KEYS and _ENV_KEYS[k] in os.environ)}

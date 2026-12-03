@@ -3,9 +3,9 @@
 A local web page showing your jobs, attempts, free allowances, providers and volumes.
 
 ```bash
-nc dashboard                 # starts the server and opens your browser
-nc dashboard --no-open       # just print the URL
-nc dashboard --port 0        # pick a free port (default 8765)
+ncpt dashboard               # starts the server and opens your browser
+ncpt dashboard --no-open     # just print the URL
+ncpt dashboard --port 0      # pick a free port (default 8765)
 ```
 
 It reads the same state directory and config file as the CLI, so it shows jobs started from any Python process on this machine. Stop it with Ctrl-C. Your jobs keep running without it.

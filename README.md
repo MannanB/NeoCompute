@@ -4,9 +4,10 @@
 
 **Run Python functions on any GPU provider through one API, using free compute first.**
 
-![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
 ![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-lightgrey)
 ![Status](https://img.shields.io/badge/status-alpha-orange)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 [Quickstart](#quickstart) · [Providers](#providers) · [Python library](docs/lib.md) · [CLI](docs/cli.md) · [Dashboard](docs/dashboard.md) · [Provider guide](docs/providers.md)
 
@@ -50,15 +51,15 @@ pip install 'neocompute[kaggle,modal]'       # add the providers you use (or [al
 **2. Log in to a provider or two**
 
 ```bash
-nc login                  # see every provider and whether you're logged in
-nc login kaggle           # paste your API token when asked
+ncpt login                # see every provider and whether you're logged in
+ncpt login kaggle         # paste your API token when asked
 modal token new           # Modal, Google Cloud and Colab use their own sign-in
 ```
 
 **3. Let neocompute choose**
 
 ```bash
-nc config init            # writes ~/.neocompute/config.toml
+ncpt config init          # writes ~/.neocompute/config.toml
 ```
 
 ```toml
@@ -92,26 +93,26 @@ if __name__ == "__main__":
 **5. Watch it**
 
 ```bash
-nc plan --gpu 1 --timeout 900   # where it would run, and why not elsewhere
-nc jobs                         # recent jobs
-nc logs -f job-…                # follow output
-nc dashboard                    # everything in the browser
+ncpt plan --gpu 1 --timeout 900 # where it would run, and why not elsewhere
+ncpt jobs                       # recent jobs
+ncpt logs -f job-…              # follow output
+ncpt dashboard                  # everything in the browser
 ```
 
-`nc` is also netcat on many systems. The same CLI is installed as `neocompute` and `ncpt`.
+The CLI is `ncpt` (`python -m neocompute` works too).
 
 ## Providers
 
 | Provider | Free compute | GPUs | Cancel | Volumes kept between jobs | Writable volumes and checkpoints | Login |
 | --- | --- | --- | --- | --- | --- | --- |
 | `local` | your machine | whatever it has | ✅ | ✅ | ✅ | none |
-| `kaggle` | CPU; ~30 GPU-h/week | 2× T4 | ❌ | ❌ rebuilt each job | ❌ | `nc login kaggle` |
+| `kaggle` | CPU; ~30 GPU-h/week | 2× T4 | ❌ | ❌ rebuilt each job | ❌ | `ncpt login kaggle` |
 | `modal` | $30/month credit | T4 to B200 | ✅ | ✅ Modal Volume | ✅ | `modal token new` |
-| `huggingface` | plan credits (if set) | HF Jobs flavors | ✅ | ✅ your HF bucket | ✅ | `nc login huggingface` |
-| `lightning` | monthly credit | T4, L4, L40S, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `nc login lightning` |
+| `huggingface` | plan credits (if set) | HF Jobs flavors | ✅ | ✅ your HF bucket | ✅ | `ncpt login huggingface` |
+| `lightning` | monthly credit | T4, L4, L40S, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `ncpt login lightning` |
 | `gcp` | ~$300 trial credit | T4, L4, A100 (paid account) | ✅ | ✅ if the home is `gs://` | needs a home | `gcloud auth application-default login` |
 | `colab` | none: your compute units | T4, L4, G4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `colab usage` (browser sign-in) |
-| `thunder` | none: paid hourly | T4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `nc login thunder` |
+| `thunder` | none: paid hourly | T4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `ncpt login thunder` |
 
 `remote`, `spawn`, `map`, failover, logs and `nc.plan` work everywhere. A *home* is storage you own (`Config.home`) that carries writable volumes, checkpoints and job files. Lightning, GCP, Colab and Thunder need one to run at all. Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
 
@@ -122,7 +123,7 @@ nc dashboard                    # everything in the browser
 3. The rest are ranked by **cost tier**, then by the smallest hardware that fits, then by whether the provider already holds the job's data, then by price and your provider order.
 4. With `free_only`, the paid tier is excluded and **unknown prices count as paid**. An allowance must cover the job's full timeout, and running jobs hold their share in reserve.
 
-`nc plan` and `nc.plan(...).explain()` print the ranking and the reason each rejected offer was turned down.
+`ncpt plan` and `nc.plan(...).explain()` print the ranking and the reason each rejected offer was turned down.
 
 ## Documentation
 
@@ -130,7 +131,7 @@ nc dashboard                    # everything in the browser
 | --- | --- |
 | [Python library](docs/lib.md) | `App`, functions, `Image`, `Volume`, checkpoints, failover, configuration, errors |
 | [Providers](docs/providers.md) | each provider in depth: capabilities, costs, limits, options and how to log in |
-| [CLI](docs/cli.md) | every `nc` command |
+| [CLI](docs/cli.md) | every `ncpt` command |
 | [Dashboard](docs/dashboard.md) | the local web dashboard |
 
 ## Project status
@@ -157,4 +158,4 @@ New providers subclass `neocompute.providers.base.Provider`; see [docs/providers
 
 ## License
 
-No license has been chosen yet. Until one is added, all rights are reserved.
+[MIT](LICENSE)

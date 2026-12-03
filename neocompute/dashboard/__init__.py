@@ -1,4 +1,4 @@
-"""The local dashboard: ``neocompute dashboard``.
+"""The local dashboard: ``ncpt dashboard``.
 
 A small standard-library HTTP server bound to 127.0.0.1 serves one static
 page and a JSON API over ``neocompute.admin``. It never leaves this

@@ -95,7 +95,7 @@ class HuggingFaceProvider(Provider):
         from huggingface_hub import get_token
 
         if not (options.get("token") or get_token()):
-            return "no credentials (run `nc login huggingface`)"
+            return "no credentials (run `ncpt login huggingface`)"
         return None
 
     @property

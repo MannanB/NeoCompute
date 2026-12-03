@@ -7,7 +7,7 @@ From Python::
     nc.login("lightning", api_key="lit_sa_...")
     nc.login("thunder", token="...")
 
-From the shell, ``nc login <provider>`` asks for the same values.
+From the shell, ``ncpt login <provider>`` asks for the same values.
 
 Credentials go where the provider's SDK reads them, so its own CLI sees
 them too:
@@ -224,7 +224,7 @@ def _gcp_present() -> str | None:
 
 
 def _colab_present() -> str | None:
-    return None  # the Colab CLI keeps its sign-in to itself; `nc providers` checks the CLI is there
+    return None  # the Colab CLI keeps its sign-in to itself; `ncpt providers` checks the CLI is there
 
 
 _PROVIDERS: dict[str, _Provider] = {

@@ -1,0 +1,63 @@
+# Publishes to PyPI when a GitHub release is published.
+# Uses PyPI trusted publishing: no API token is stored in the repository.
+# One-time setup on pypi.org: add a (pending) GitHub publisher for this repo with
+# workflow "publish.yml" and environment "pypi".
+
+name: publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:   # run by hand from the Actions tab (builds and tests; publishes only for a release)
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv venv && uv pip install -e '.[all,dev]'   # tests use the provider SDKs (with fake clients)
+      - run: .venv/bin/python -m pytest -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check the release tag matches the package version
+        if: github.event_name == 'release'
+        run: |
+          version=$(grep -E '^__version__ = ' neocompute/__init__.py | cut -d'"' -f2)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Release tag $GITHUB_REF_NAME does not match __version__ $version" >&2
+            exit 1
+          fi
+      - run: uv build
+      - run: uvx twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/neocompute/
+    permissions:
+      id-token: write   # needed for trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
