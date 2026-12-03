@@ -182,8 +182,6 @@ class LocalProvider(Provider):
     ) -> None:
         if mode not in ("subprocess", "docker"):
             raise ConfigError(f"Local provider mode must be 'subprocess' or 'docker', not {mode!r}")
-        if os.name != "posix":
-            raise ConfigError("The local provider currently supports POSIX systems only")
         self.root = Path(root).expanduser().absolute()
         self.jobs_dir = self.root / "jobs"
         self.storage_dir = Path(storage_dir).absolute() if storage_dir else None
@@ -198,8 +196,6 @@ class LocalProvider(Provider):
 
     @classmethod
     def availability(cls, options: dict[str, Any]) -> str | None:
-        if os.name != "posix":
-            return "POSIX only"
         if options.get("mode") == "docker" and not shutil.which(options.get("docker_binary", "docker")):
             return "docker not found"
         return None
