@@ -73,7 +73,7 @@ ncpt login                   # every provider: logged in or not, and how to log 
 ncpt login PROVIDER [--force]  # save credentials for one provider
 ```
 
-`ncpt login kaggle` (or `huggingface`, `lightning`, `thunder`) tells you where to get the token, then asks you to paste it. `ncpt login ssh` asks for a machine's address (`host`, `user@host`, `host:port` or an `~/.ssh/config` alias), the user and an optional password; leave the password empty to use your SSH keys. Input is hidden. If credentials already exist it asks before replacing them; `--force` skips the question. After saving, it warns you if the provider still isn't usable, for example because its SDK isn't installed.
+`ncpt login kaggle` (or `huggingface`, `lightning`, `thunder`, `runpod`, `vast`) tells you where to get the token, then asks you to paste it. `ncpt login ssh` asks for a machine's address (`host`, `user@host`, `host:port` or an `~/.ssh/config` alias), the user and an optional password; leave the password empty to use your SSH keys. Input is hidden. If credentials already exist it asks before replacing them; `--force` skips the question. After saving, it warns you if the provider still isn't usable, for example because its SDK isn't installed.
 
 For `modal`, `gcp` and `colab`, `ncpt login` only prints the command to run: those providers sign in with their own tools through a browser.
 
@@ -86,6 +86,8 @@ $ ncpt login
  kaggle       no                      ncpt login kaggle
  lightning    no                      ncpt login lightning
  thunder      no                      ncpt login thunder
+ runpod       no                      ncpt login runpod
+ vast         no                      ncpt login vast
  modal        ~/.modal.toml           modal token new
  gcp          no                      gcloud auth application-default login
  colab        no                      colab usage
@@ -146,7 +148,7 @@ Cancels a job. Kaggle has no cancel API, so for Kaggle jobs this prints a link t
 
 ### `ncpt cleanup [ID] [--older-than DAYS] [--forget] [-y]`
 
-Releases provider resources held by finished jobs: job files, remote bundles, Kaggle kernels, Thunder instances and Colab runtimes.
+Releases provider resources held by finished jobs: job files, remote bundles, Kaggle kernels, Thunder instances, RunPod pods, Vast.ai instances and Colab runtimes.
 
 | Option | |
 | --- | --- |
@@ -155,7 +157,7 @@ Releases provider resources held by finished jobs: job files, remote bundles, Ka
 | `--forget` | also remove them from the job history |
 | `-y`, `--yes` | don't ask for confirmation |
 
-Run it after jobs that ended while no client was watching. A Thunder instance or Colab runtime keeps billing until it's deleted.
+Run it after jobs that ended while no client was watching. A Thunder instance, RunPod pod, Vast.ai instance or Colab runtime keeps billing until it's deleted.
 
 ## Providers, prices and quotas
 

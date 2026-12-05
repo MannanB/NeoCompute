@@ -6,6 +6,8 @@ From Python::
     nc.login("kaggle", token="KGAT_...")          # or username=..., key=... (legacy kaggle.json)
     nc.login("lightning", api_key="lit_sa_...")
     nc.login("thunder", token="...")
+    nc.login("runpod", api_key="...")
+    nc.login("vast", api_key="...")
     nc.login("ssh", host="user@192.168.1.20", password="...")  # password optional: keys work too
 
 From the shell, ``ncpt login <provider>`` asks for the same values.
@@ -18,9 +20,12 @@ them too:
 * Kaggle: ``~/.kaggle/access_token``, or ``~/.kaggle/kaggle.json`` for a
   legacy username and key.
 * Thunder Compute: ``~/.thunder/token``.
+* Vast.ai: ``~/.config/vastai/vast_api_key``, where the ``vastai`` CLI reads it.
 * Lightning AI: its SDK reads API keys only from ``LIGHTNING_API_KEY``, so
   the key is kept in ``<state_dir>/credentials.json`` and set in the
   environment when the provider is used.
+* RunPod: its API takes the key directly, so it is kept in
+  ``<state_dir>/credentials.json``.
 * SSH (a machine of your own): the address, user and optional password are
   kept in ``<state_dir>/credentials.json``.
 
@@ -211,6 +216,41 @@ def _thunder_present() -> str | None:
     return "~/.thunder/token" if (Path.home() / ".thunder" / "token").exists() else None
 
 
+# RunPod
+
+
+def _runpod_save(values: dict[str, str]) -> LoginResult:
+    path = _store("runpod", {"api_key": values["api_key"]})
+    return LoginResult("runpod", "Saved the RunPod API key.", str(path))
+
+
+def _runpod_present() -> str | None:
+    if os.environ.get("RUNPOD_API_KEY"):
+        return "RUNPOD_API_KEY"
+    return "neocompute credentials file" if stored_credentials("runpod").get("api_key") else None
+
+
+# Vast.ai
+
+
+def _vast_save(values: dict[str, str]) -> LoginResult:
+    from neocompute.providers.vast import key_file
+
+    path = key_file()
+    _write_private(path, values["api_key"])
+    return LoginResult("vast", "Saved the Vast.ai API key (the vastai CLI uses it too).", str(path))
+
+
+def _vast_present() -> str | None:
+    from neocompute.providers.vast import key_file
+
+    if os.environ.get("VAST_API_KEY"):
+        return "VAST_API_KEY"
+    if key_file().exists():
+        return "~/.config/vastai/vast_api_key"
+    return "~/.vast_api_key" if (Path.home() / ".vast_api_key").exists() else None
+
+
 # SSH
 
 
@@ -285,6 +325,16 @@ _PROVIDERS: dict[str, _Provider] = {
         ),
         _thunder_save,
         _thunder_present,
+    ),
+    "runpod": _Provider(
+        LoginMethod("runpod", (Field("api_key", "RunPod API key"),), url="https://console.runpod.io/user/settings (API Keys)"),
+        _runpod_save,
+        _runpod_present,
+    ),
+    "vast": _Provider(
+        LoginMethod("vast", (Field("api_key", "Vast.ai API key"),), url="https://cloud.vast.ai/manage-keys/"),
+        _vast_save,
+        _vast_present,
     ),
     "ssh": _Provider(
         LoginMethod(

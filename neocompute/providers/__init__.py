@@ -27,6 +27,8 @@ _registry: dict[str, type[Provider] | str] = {
     "huggingface": "neocompute.providers.huggingface:HuggingFaceProvider",
     "lightning": "neocompute.providers.lightning:LightningProvider",
     "thunder": "neocompute.providers.thunder:ThunderProvider",
+    "runpod": "neocompute.providers.runpod:RunPodProvider",
+    "vast": "neocompute.providers.vast:VastProvider",
     "gcp": "neocompute.providers.gcp:GcpProvider",
     "colab": "neocompute.providers.colab:ColabProvider",
 }

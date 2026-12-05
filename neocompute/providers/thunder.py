@@ -46,6 +46,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from neocompute._http import ssl_context
 from neocompute.core import bundle
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
@@ -88,7 +89,7 @@ class ThunderApi:
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=30, context=ssl_context()) as response:
                 text = response.read().decode()
         except urllib.error.HTTPError as exc:
             raise InfrastructureError(f"Thunder API {method} {path}: HTTP {exc.code} {exc.read().decode()[:300]}") from exc

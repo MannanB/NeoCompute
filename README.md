@@ -17,7 +17,7 @@
 
 ---
 
-NeoCompute is a local-first Python library with a Modal-style API. Decorate a function, call `.remote()`, and it runs on Kaggle, Modal, Hugging Face Jobs, Lightning AI, Google Cloud, Colab, Thunder Compute, your own machine, or any machine you can SSH into. The scheduler picks the cheapest provider that fits, drawing on free allowances and credits before anything that costs money. **It never spends money unless you turn that on.**
+NeoCompute is a local-first Python library with a Modal-style API. Decorate a function, call `.remote()`, and it runs on Kaggle, Modal, Hugging Face Jobs, Lightning AI, Google Cloud, Colab, Thunder Compute, RunPod, Vast.ai, your own machine, or any machine you can SSH into. The scheduler picks the cheapest provider that fits, drawing on free allowances and credits before anything that costs money. **It never spends money unless you turn that on.**
 
 ```python
 import neocompute as nc
@@ -117,8 +117,10 @@ The CLI is `ncpt` (`python -m neocompute` works too).
 | `gcp` | ~$300 trial credit | T4, L4, A100 (paid account) | ✅ | ✅ if the home is `gs://` | needs a home | `gcloud auth application-default login` |
 | `colab` | none: your compute units | T4, L4, G4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `colab usage` (browser sign-in) |
 | `thunder` | none: paid hourly | T4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `ncpt login thunder` |
+| `runpod` | none: paid hourly | whatever is in stock, secure or community cloud | ✅ | ✅ with a network volume | needs a home | `ncpt login runpod` |
+| `vast` | none: paid hourly | whatever is on the market, secure or community cloud | ✅ | ✅ with a volume (pins jobs to its machine) | needs a home | `ncpt login vast` |
 
-`remote`, `spawn`, `map`, failover, logs and `nc.plan` work everywhere. A *home* is storage you own (`Config.home`) that carries writable volumes, checkpoints and job files. Lightning, GCP, Colab and Thunder need one to run at all. Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
+`remote`, `spawn`, `map`, failover, logs and `nc.plan` work everywhere. A *home* is storage you own (`Config.home`) that carries writable volumes, checkpoints and job files. Lightning, GCP, Colab, Thunder, RunPod and Vast.ai need one to run at all. Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
 
 ## How it decides where to run
 

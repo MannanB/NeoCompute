@@ -1541,6 +1541,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
           el("div", { class: "t-row" }, el("i", { class: "key" }), el("b", { text: r.your_usd == null ? "–" : usd(r.your_usd) }), el("span", { text: `for you, ${hrs(hours)}` })),
           el("div", { class: "t-note", text: [spec, r.memory_gb ? r.memory_gb + " GB RAM" : null].filter(Boolean).join(" · ") }),
           r.covered_hours > 0 ? el("div", { class: "t-note", text: `${r.quota}: covers about ${hrs(r.covered_hours)}` }) : null,
+          r.cloud || r.stock ? el("div", { class: "t-note", text: [r.cloud ? r.cloud + " cloud" : null, r.stock ? STOCK_TEXT[r.stock] : null].filter(Boolean).join(" · ") }) : null,
           !r.available ? el("div", { class: "t-note", text: r.unavailable_reason }) : null,
           r.free_only_blocks ? el("div", { class: "t-note", text: "free_only is on, so the scheduler won't use this" }) : null,
         );
@@ -1556,6 +1557,8 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     });
     wrap.replaceChildren(svg, tip);
   }
+  const STOCK_TEXT = { high: "plenty free", medium: "some free", low: "few free" };
+  const CLOUD_TITLE = { secure: "the provider's own or certified datacenters", community: "machines run by individual hosts" };
   const truncate = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
   function renderPriceTable() {
     const data = state.prices, hours = Number(data.query.hours) || 0;
@@ -1579,6 +1582,8 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
           el("td", {}, el("span", { style: "display:inline-flex; gap:4px; flex-wrap:wrap" },
             !r.available ? el("span", { class: "tag bad", title: r.unavailable_reason, text: "unavailable" }) : el("span", { class: "tag " + cls, text }),
             r.covered_hours > 0 && r.available ? el("span", { class: "tag", title: `${r.quota} has about this many hours left for this offer`, text: hrs(r.covered_hours) + " covered" }) : null,
+            r.cloud ? el("span", { class: "tag", title: CLOUD_TITLE[r.cloud] || null, text: r.cloud + " cloud" }) : null,
+            r.stock && r.available ? el("span", { class: "tag" + (r.stock === "low" ? " warn" : ""), title: "how much of this hardware is free right now", text: STOCK_TEXT[r.stock] || r.stock }) : null,
             r.free_only_blocks ? el("span", { class: "tag warn", title: "free_only is on", text: "blocked by free_only" }) : null,
             r.max_timeout ? el("span", { class: "tag", title: "longest job this offer allows", text: "max " + duration(r.max_timeout) }) : null)));
       }))));

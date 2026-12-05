@@ -81,8 +81,9 @@ def gpu_type_matches(wanted: str, offered: str) -> bool:
 
 
 GPU_FAMILIES: tuple[str, ...] = (
-    "B200", "H200", "H100", "MI300X", "A100", "L40S", "L40", "L4", "A10", "A40",
-    "RTX PRO 6000", "RTX 6000", "A6000", "RTX 4090", "RTX 3090", "V100", "T4", "P100", "P4", "K80",
+    "B300", "B200", "H200", "H100", "MI300X", "A100", "L40S", "L40", "L4", "A10", "A40",
+    "RTX PRO 6000", "RTX 6000", "RTX 5090", "RTX 5080", "RTX 4090", "RTX 4080", "RTX 4070", "RTX 4000",
+    "RTX 3090", "RTX 3080", "RTX 3070", "RTX 2000", "A6000", "A5000", "A4500", "A4000", "V100", "T4", "P100", "P4", "K80",
 )  # fmt: skip
 """Known GPU models, most specific first where one name is a prefix of another (L40S before L40)."""
 
@@ -124,6 +125,11 @@ class ComputeOffer(BaseModel):
     available: bool = True
     unavailable_reason: str | None = None
     """Why ``available`` is false, e.g. no GPU quota in the region."""
+    cloud: str | None = None
+    """Which of the provider's clouds runs it, where a provider has several: ``"secure"`` (the provider's
+    own or certified datacenters) or ``"community"`` (machines run by individual hosts)."""
+    stock: str | None = None
+    """How much of this hardware is free right now, where the provider says: ``"high"``, ``"medium"`` or ``"low"``."""
 
     @property
     def is_free(self) -> bool:

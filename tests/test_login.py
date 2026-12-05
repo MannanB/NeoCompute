@@ -30,6 +30,8 @@ _ENV = (
     "LIGHTNING_AUTH_TOKEN_FILE",
     "LIGHTNING_CREDENTIAL_PATH",
     "TNR_API_TOKEN",
+    "RUNPOD_API_KEY",
+    "VAST_API_KEY",
     "MODAL_TOKEN_ID",
     "MODAL_TOKEN_SECRET",
     "MODAL_CONFIG_PATH",
@@ -95,6 +97,21 @@ def test_thunder_token(home):
     from neocompute.providers.thunder import _token_from_disk
 
     assert _token_from_disk() == "tnr-secret"
+
+
+def test_runpod_and_vast_keys(home):
+    from neocompute.providers import provider_availability
+    from neocompute.providers.runpod import _api_key as runpod_key
+    from neocompute.providers.vast import _api_key as vast_key
+
+    assert "ncpt login runpod" in provider_availability("runpod")
+    assert lg.logged_in("vast") is None
+    nc.login("runpod", api_key="rp-secret")
+    assert runpod_key() == "rp-secret" and lg.logged_in("runpod") == "neocompute credentials file"
+    nc.login("vast", api_key="vast-secret")
+    path = home / ".config" / "vastai" / "vast_api_key"  # where the vastai CLI reads it
+    assert path.read_text() == "vast-secret" and private(path)
+    assert vast_key() == "vast-secret" and lg.logged_in("vast") == "~/.config/vastai/vast_api_key"
 
 
 def test_lightning_key_is_stored_and_loaded(home):

@@ -579,6 +579,8 @@ def compare_prices(
                     "quota_remaining": quota["remaining"] if quota else None,
                     "covered_hours": None if covered_hours in (None, math.inf) else covered_hours,
                     "max_timeout": offer.max_timeout,
+                    "cloud": offer.cloud,
+                    "stock": offer.stock,
                     "available": blocked is None,
                     "unavailable_reason": blocked,
                     "in_auto": p["in_auto"],
@@ -613,8 +615,9 @@ def compare_prices(
     }
 
 
-GPU_ORDER = ["T4", "L4", "A10", "V100", "P100", "A40", "L40", "L40S", "A6000", "RTX 4090", "RTX 3090", "RTX 6000", "RTX PRO 6000",
-             "A100", "H100", "H200", "B200", "MI300X", "P4", "K80"]  # fmt: skip
+GPU_ORDER = ["T4", "RTX 2000", "RTX 3070", "RTX 3080", "A4000", "RTX 4000", "L4", "A4500", "RTX 3090", "A10", "A5000", "V100", "P100",
+             "RTX 4070", "RTX 4080", "A40", "A6000", "RTX 4090", "RTX 5080", "RTX 5090", "L40", "L40S", "RTX 6000", "RTX PRO 6000",
+             "A100", "H100", "H200", "B200", "B300", "MI300X", "P4", "K80"]  # fmt: skip
 """Rough price order for listing GPU models, cheapest first."""
 
 

@@ -14,29 +14,29 @@ ncpt login              # credentials for each provider
 - [How costs are decided](#how-costs-are-decided)
 - [Logging in](#logging-in)
 - [Home storage](#home-storage)
-- Providers: [local](#local) · [ssh](#ssh) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder)
+- Providers: [local](#local) · [ssh](#ssh) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder) · [runpod](#runpod) · [vast](#vast)
 - [Not yet supported](#not-yet-supported)
 - [Writing a provider](#writing-a-provider)
 
 ## At a glance
 
-| | local | ssh | kaggle | modal | huggingface | lightning | gcp | colab | thunder |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Free compute** | yes | yes (your machine) | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — |
-| **Cost tier** | free | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid |
-| **GPUs** | local | the machine's (`nvidia-smi`) | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 |
-| **`Image.pip_install`** | Docker mode | yes (`uv`) | yes (needs internet) | yes | yes | yes | yes | yes | yes |
-| **Python version** | this interpreter (any in Docker) | any (`uv`) | fixed by Kaggle | any | any | any | any | any | any |
-| **Code mounts** | yes | yes (inlined) | yes (inlined) | yes | yes | yes | yes | yes | yes |
-| **Source volumes** | kept | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt |
-| **Writable volumes / checkpoints** | yes | yes (on the machine) | **no** | yes | yes | with a home | with a home | with a home | with a home |
-| **Secrets** | yes | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes |
-| **Cancel** | yes | yes | **no** | yes | yes | yes | yes | yes | yes |
-| **Logs** | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| **Max timeout** | none | none | 12 h | 24 h | none | none | 7 days | 24 h | none |
-| **Needs a home** | no | no | no | no | no | **yes** | **yes** | **yes** | **yes** |
-| **Usage known from** | — | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — |
-| **Install** | built in | built in (`ssh`) | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) |
+| | local | ssh | kaggle | modal | huggingface | lightning | gcp | colab | thunder | runpod | vast |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Free compute** | yes | yes (your machine) | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — | — | — |
+| **Cost tier** | free | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid | paid | paid |
+| **GPUs** | local | the machine's (`nvidia-smi`) | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 | the live catalog | the live market |
+| **`Image.pip_install`** | Docker mode | yes (`uv`) | yes (needs internet) | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Python version** | this interpreter (any in Docker) | any (`uv`) | fixed by Kaggle | any | any | any | any | any | any | any | any |
+| **Code mounts** | yes | yes (inlined) | yes (inlined) | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Source volumes** | kept | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt | kept with a network volume | kept with a volume |
+| **Writable volumes / checkpoints** | yes | yes (on the machine) | **no** | yes | yes | with a home | with a home | with a home | with a home | with a home | with a home |
+| **Secrets** | yes | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes | yes | yes |
+| **Cancel** | yes | yes | **no** | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Logs** | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Max timeout** | none | none | 12 h | 24 h | none | none | 7 days | 24 h | none | none | none |
+| **Needs a home** | no | no | no | no | no | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** |
+| **Usage known from** | — | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — | — | — |
+| **Install** | built in | built in (`ssh`) | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) | built in | built in |
 
 "Kept" means the provider has storage of its own: a source volume built there is reused by later jobs on that provider. "Rebuilt" means it's built again in every job.
 
@@ -71,6 +71,8 @@ Allowances that the provider doesn't report are tracked locally from the jobs ne
 | `huggingface` | access token (checked with the Hub first) | `token=` | `huggingface_hub`'s token file | `HF_TOKEN`, `hf auth login` |
 | `lightning` | service-account API key (`lit_sa_…`) | `api_key=` | `~/.neocompute/credentials.json`* | `LIGHTNING_API_KEY`, `lightning login` |
 | `thunder` | API token | `token=` | `~/.thunder/token` | `TNR_API_TOKEN`, `tnr login`, the `token` option |
+| `runpod` | API key | `api_key=` | `~/.neocompute/credentials.json` | `RUNPOD_API_KEY`, the `api_key` option |
+| `vast` | API key | `api_key=` | `~/.config/vastai/vast_api_key` (the `vastai` CLI's file) | `VAST_API_KEY`, `vastai set api-key`, `~/.vast_api_key`, the `api_key` option |
 | `modal` | — run `modal token new` | — | `~/.modal.toml` | `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET` |
 | `gcp` | — run `gcloud auth application-default login` | — | gcloud's ADC file | `GOOGLE_APPLICATION_CREDENTIALS` |
 | `colab` | — run `colab usage` once and sign in | — | the Colab CLI's own store | `auth` option (`oauth2` or `adc`) |
@@ -91,7 +93,7 @@ The home holds:
 
 - writable volumes
 - checkpoints, so a failover to any provider can resume
-- job bundles for providers that fetch their files from storage (Lightning, GCP, Colab, Thunder)
+- job bundles for providers that fetch their files from storage (Lightning, GCP, Colab, Thunder, RunPod, Vast.ai)
 
 Its credentials go to a job only as a secret, or as environment variables on providers that have no secrets (stated below).
 
@@ -360,6 +362,123 @@ home = "s3://my-bucket/neocompute"
 | `template` | `"base"` |
 | `max_concurrency` | `2` |
 | `ssh_binary` | `"ssh"` |
+
+## runpod
+
+RunPod rents GPU pods by the hour from two pools:
+
+- **Secure Cloud**: RunPod's own datacenter hardware.
+- **Community Cloud**: machines run by individual hosts. Cheaper, less predictable.
+
+Every offer names its cloud (`secure/NVIDIA GeForce RTX 4090`, `community/NVIDIA GeForce RTX 4090:2`), and the Prices page and `ncpt prices` tag it.
+
+**What's in stock.** RunPod's GPU catalog says, for each GPU type, cloud and GPU count, the price and how much is free right now. neocompute reads it every time it plans (cached for 30 seconds):
+
+- `HIGH`, `MEDIUM` or `LOW` become the offer's stock: *plenty free*, *some free* or *few free*.
+- `NONE` makes the offer unavailable ("none free in RunPod's secure cloud right now"), so the scheduler skips it. `ncpt prices --all` and the Prices page's *Include unavailable* show it anyway.
+- Stock can still run out between planning and renting. RunPod then refuses the pod, and the job fails over to the next offer.
+
+**Community cloud is off by default.** A job's container receives your storage credentials and secrets, and community machines are run by people you don't know. Community offers are listed with their prices, but they're unavailable until you allow them:
+
+```toml
+free_only = false
+home = "s3://my-bucket/neocompute"
+
+[providers.runpod]
+clouds = ["secure", "community"]
+```
+
+**How a job runs.** Each job gets its own pod, started from the stock `python:X.Y-slim` image so Python matches yours:
+
+1. A small wrapper runs the job, copies its output to your home every 30 seconds (so logs work while it runs) and stops it at its timeout.
+2. When the job ends, the wrapper writes the exit code to your home and asks RunPod to delete its own pod.
+3. The client deletes the pod as soon as it sees the job end, on cancel and on `ncpt cleanup`. A pod bills while it exists.
+
+**Paid only**, at the catalog's price, so `free_only` must be off. **Needs a home**: job files and the result travel through it.
+
+**Network volume (optional).** Without one, source volumes (datasets, models) are rebuilt in every pod. Set `volume_datacenter`, and neocompute creates a network volume there named `neocompute` the first time it's needed:
+
+- The volume is `volume_gb` in size, 50 GB by default. RunPod bills it per GB-month while it exists (about $0.07/GB-month at the time of writing).
+- To use a volume you already have, also set `volume_id`.
+- It's mounted at `/neocompute-store` in every pod and becomes RunPod's own store. Source volumes are built there once and kept. Writable volumes and checkpoints live there when you have no home.
+
+A network volume lives in one datacenter and only works in Secure Cloud. With one set:
+
+- every pod runs in that datacenter;
+- stock is that datacenter's, read from the same catalog;
+- community offers are unavailable.
+
+```toml
+[providers.runpod]
+volume_datacenter = "US-KS-2"
+volume_gb = 100
+```
+
+Delete the volume in the RunPod console when you no longer want it. neocompute never deletes it.
+
+**Login**: `ncpt login runpod`, then paste an API key from the RunPod console (Settings > API Keys).
+
+| Option | Default |
+| --- | --- |
+| `api_key` | `RUNPOD_API_KEY` or `ncpt login runpod` |
+| `clouds` | `["secure"]` |
+| `gpu_counts` | `[1, 2, 4, 8]` |
+| `gpus` | all (RunPod GPU type ids, e.g. `["NVIDIA GeForce RTX 4090"]`) |
+| `image` | `"python:{python}-slim"` (`{python}` is your Python version) |
+| `disk_gb` | `40` |
+| `max_concurrency` | `2` |
+| `volume_datacenter` | none: no network volume |
+| `volume_id` | none: create one named `neocompute` |
+| `volume_gb` | `50` |
+
+## vast
+
+Vast.ai is a GPU marketplace: every offer is one machine a host has listed, rentable until someone takes it.
+
+- **Secure Cloud**: machines in certified datacenters (Tier 2/3 or ISO 27001).
+- **Community**: every other machine. neocompute only uses verified hosts with reliability of at least `min_reliability`.
+
+**What's on the market.** neocompute searches the market every time it plans (cached for 30 seconds) and groups machines by cloud, GPU model and GPU count. Each group becomes one offer:
+
+- **Price and specs** are the cheapest machine's.
+- **Stock** comes from how many machines offer it: *plenty free* (10 or more), *some free* (3 or more) or *few free*.
+
+When a job starts, neocompute searches again for machines that fit it (vCPUs, memory, GPU memory), cheapest first. If one is rented by someone else first, it tries the next. If none are left, the job fails over to the next offer.
+
+**Community is off by default**, for the same reason as RunPod. Turn it on with `clouds = ["secure", "community"]`.
+
+**Volume (optional), and what it costs you in choice.** Vast.ai volumes are local: a volume lives on one machine, and only instances on that machine can mount it.
+
+- Set `volume_gb`, and the first job creates a volume on the machine it rents, from space that machine's host sells. It's billed by that host per GB-month while it exists.
+- To use a volume you already have, set `volume_id` instead.
+- From then on the volume is mounted at `/neocompute-store` and becomes Vast.ai's own store, as on RunPod.
+- **Every job then runs on that one machine.** Offers become that machine's, and while it's rented out or offline, Vast.ai has nothing to offer and jobs fail over to other providers.
+- To go back to the whole market, delete the volume in the Vast.ai console and remove `~/.neocompute/vast/volume.json`.
+
+**How a job runs**: the same as RunPod. Each job gets its own instance, which the client deletes when the job ends, on cancel and on `ncpt cleanup`, and which tries to delete itself when its job ends. Paid only; needs a home.
+
+**Login**: `ncpt login vast`, then paste an API key from https://cloud.vast.ai/manage-keys/. It's saved where the `vastai` CLI reads it, so a key you set with `vastai set api-key` works too.
+
+```toml
+free_only = false
+home = "s3://my-bucket/neocompute"
+
+[providers.vast]
+clouds = ["secure"]
+min_reliability = 0.95
+```
+
+| Option | Default |
+| --- | --- |
+| `api_key` | `VAST_API_KEY` or the `vastai` CLI's key file |
+| `clouds` | `["secure"]` |
+| `gpu_counts` | `[1, 2, 4, 8]` |
+| `min_reliability` | `0.95` |
+| `image` | `"python:{python}-slim"` |
+| `disk_gb` | `40` |
+| `max_concurrency` | `2` |
+| `volume_gb` | none: no volume |
+| `volume_id` | none |
 
 ---
 

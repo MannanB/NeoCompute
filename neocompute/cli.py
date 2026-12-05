@@ -367,6 +367,7 @@ def _choices_table(data: dict[str, Any]) -> Any:
     return table
 
 
+_STOCK_NOTE = {"high": "[dim]plenty free[/]", "medium": "[dim]some free[/]", "low": "[yellow]few free[/]"}
 _TIERS = {"free": "[green]free[/]", "free quota": "[green]free allowance[/]", "credits": "[cyan]credits[/]", "paid": "paid", "unknown": "[yellow]price unknown[/]"}
 
 
@@ -393,6 +394,8 @@ def _prices_table(data: dict[str, Any], sort: str) -> Any:
         notes = [_TIERS.get(r["tier"], r["tier"])]
         if r["covered_hours"]:
             notes.append(f"[dim]{_hours(r['covered_hours'])} covered[/]")
+        if r.get("stock"):
+            notes.append(_STOCK_NOTE.get(r["stock"], r["stock"]))
         if not r["available"]:
             notes = [f"[red]unavailable[/] [dim]{escape(r['unavailable_reason'] or '')}[/]"]
         elif r["free_only_blocks"]:
@@ -941,6 +944,15 @@ free_only = true           # never spend money
 
 # [providers.colab]                      # paid compute units only; needs the Colab CLI
 # runtimes = ["t4", "l4", "a100"]
+
+# [providers.runpod]                     # paid GPU pods; `ncpt login runpod`; needs free_only = false
+# clouds = ["secure"]                    # add "community" for cheaper pods on hosts' own machines
+# volume_datacenter = "US-KS-2"          # keep datasets and models on a network volume there (secure only)
+
+# [providers.vast]                       # paid GPU market; `ncpt login vast`; needs free_only = false
+# clouds = ["secure"]                    # add "community" for verified hosts outside datacenters
+# min_reliability = 0.95
+# volume_gb = 50                         # keep datasets and models on a volume; pins jobs to its machine
 """
 
 

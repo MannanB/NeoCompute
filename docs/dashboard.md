@@ -44,6 +44,7 @@ Pick a GPU model (or CPU only) to compare across every provider set up here. Eac
 - compare by price per hour, per GPU-hour, or your cost
 - the chart ranks the offers, cheapest first. Hover a bar for the details
 - the table lists every matching offer, with tags for free offers, allowances, how many hours an allowance covers, offers `free_only` would block, providers outside `auto_providers`, and each offer's longest allowed job
+- RunPod and Vast.ai offers also show their cloud (*secure* or *community*) and how much is free right now (*plenty*, *some* or *few free*). Sold-out hardware and community offers you haven't enabled appear with *Include unavailable* checked, with the reason
 - providers that aren't set up are listed at the end, because their prices can't be read without credentials
 
 This page asks every ready provider for its offers, not only those in `auto_providers`. That's the same comparison as `ncpt prices`.
