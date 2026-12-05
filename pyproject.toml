@@ -64,7 +64,7 @@ path = "neocompute/__init__.py"
 packages = ["neocompute"]
 
 [tool.hatch.build.targets.sdist]
-include = ["neocompute", "tests", "docs", "examples", "README.md", "LICENSE", "pyproject.toml"]
+include = ["neocompute", "tests", "docs", "examples", "README.md", "LICENSE", "pyproject.toml", "neocompute.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

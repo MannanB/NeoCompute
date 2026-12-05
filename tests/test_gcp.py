@@ -173,7 +173,7 @@ class FakeGcpApi:
         _exe(shims / "python", f'#!/bin/sh\nexec "{sys.executable}" -I "$@"\n')
         self.home = workdir / "home"
         (self.home / ".local" / "bin").mkdir(parents=True)
-        _exe(self.home / ".local" / "bin" / "uv", '#!/bin/sh\nshift 5\nexec python "$@"\n')  # run --no-project --python X python
+        _exe(self.home / ".local" / "bin" / "uv", '#!/bin/sh\nwhile [ "$1" != python ]; do shift; done\nshift\nexec python "$@"\n')  # skip `run --no-project --python X [--with R ...] python`
         self.path = f"{shims}{os.pathsep}{os.environ['PATH']}"
 
     def list_skus(self):

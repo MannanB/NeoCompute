@@ -88,7 +88,7 @@ class ModalProvider(Provider):
         self.max_concurrency = max_concurrency
         self.app_prefix = app_prefix
         self._rates: tuple[float, dict[str, float]] | None = None
-        self._usage: tuple[float, float] | None = None
+        self._usage: tuple[float, dict[str, float]] | None = None
         self._functions: dict[str, Any] = {}
         self._locks: dict[tuple[int, str], asyncio.Lock] = {}
 
@@ -175,21 +175,35 @@ class ModalProvider(Provider):
             )
         ]
 
-    async def live_usage(self) -> dict[str, float]:
-        if self.monthly_credits_usd <= 0:
-            return {}
+    async def _billing_summary(self) -> dict[str, float]:
+        """This month's workspace billing summary, cached for ``_USAGE_TTL``."""
         if self._usage is None or time.monotonic() - self._usage[0] > _USAGE_TTL:
             import modal
 
             summary = await modal.Workspace.from_context().billing.summary.aio()
-            allowances = sum(
-                float(v) for k, v in summary.adjustments.items() if k not in ("Credits", "Plan Cost") and float(v) < 0
+            adjustments = {k: float(v) for k, v in summary.adjustments.items()}
+            allowances = sum(v for k, v in adjustments.items() if k not in ("Credits", "Plan Cost") and v < 0)
+            self._usage = (
+                time.monotonic(),
+                {
+                    "used_usd": max(0.0, float(summary.metered_cost) + allowances),
+                    "credits_usd": max(0.0, -adjustments.get("Credits", 0.0)),
+                    "billed_usd": max(0.0, float(summary.billed_cost)),
+                },
             )
-            used = max(0.0, float(summary.metered_cost) + allowances)
-            if float(summary.billed_cost) > 0:
-                used = max(used, self.monthly_credits_usd)  # already paying: the free credit is gone
-            self._usage = (time.monotonic(), used)
-        return {QUOTA_NAME: self._usage[1]}
+        return self._usage[1]
+
+    async def live_usage(self) -> dict[str, float]:
+        if self.monthly_credits_usd <= 0:
+            return {}
+        billing = await self._billing_summary()
+        used = billing["used_usd"]
+        if billing["billed_usd"] > 0:
+            used = max(used, self.monthly_credits_usd)  # already paying: the free credit is gone
+        return {QUOTA_NAME: used}
+
+    async def billing(self) -> dict[str, float] | None:
+        return await self._billing_summary()
 
     # Deployment
 

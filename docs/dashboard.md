@@ -1,6 +1,6 @@
 # Dashboard
 
-A local web page showing your jobs, attempts, free allowances, providers and volumes.
+A local web page showing your jobs, what they cost, free allowances, a price comparison across providers, and your providers and volumes.
 
 ```bash
 ncpt dashboard               # starts the server and opens your browser
@@ -10,51 +10,77 @@ ncpt dashboard --port 0      # pick a free port (default 8765)
 
 It reads the same state directory and config file as the CLI, so it shows jobs started from any Python process on this machine. Stop it with Ctrl-C. Your jobs keep running without it.
 
-## What's on it
+## Pages
 
-**Overview tiles**
-- jobs in the last 30 days
-- jobs running now
-- success rate
-- compute used, at list price (before free credit is applied)
+The sidebar switches pages. Each page has its own URL (`#/jobs`, `#/prices?gpu=A100&hours=10`, ...), so the browser's back button, bookmarks and reloads work. On a narrow window the sidebar folds into the menu button.
 
-**Activity**
-- jobs per day for the last 14 days, split by outcome
-- a table view of the same data
+### Overview
 
-**Free allowances**
-- one meter per quota (Kaggle GPU hours, Modal credit, GCP trial credit, Colab units, ...)
-- each meter shows what's used, what running jobs hold in reserve, and what's left, with the reset or expiry time
+- a range picker (7, 14, 30 or 90 days) that scopes everything below it
+- tiles: jobs, success rate (cancelled jobs don't count), GPU hours, spend at list price and the part actually paid, jobs running now, and your tightest free allowance
+- activity per day, as jobs by outcome, GPU hours, hours or spend. Hover a day, or focus the chart and use the arrow keys, for its figures
+- free allowance meters (Kaggle GPU hours, Modal credit, GCP trial credit, Colab units, ...): what's left and when it resets or expires. Hover for what's used and what running jobs hold. When a provider's credits are still covering the whole bill (Modal reports this, not the balance left), it shows what they covered this month instead
+- usage by provider: jobs, failures, hours, GPU hours, list cost and paid. Click a row to see that provider's jobs
+- needs attention: running jobs and recent failures
 
-**Jobs**
-- the job list, filterable by state, provider and free text
-- click a job to see:
-  - its details and failure kind
-  - every failover attempt of its call
-  - the remote traceback, if your function raised
-  - live output
-  - a **Cancel** button
+### Jobs
 
-**Providers**
-- readiness (or why a provider isn't usable)
-- capabilities
-- offers with prices (expand to see all)
+- filter by state, provider and function, or search function names, job and call ids and messages
+- sort by any column; page through 25 to 250 rows at a time; a compact mode fits more rows
+- jobs waiting in a provider's queue (Kaggle) show `queued 5m` instead of a duration. Queue time isn't counted as usage or cost anywhere
+- click a job for its details drawer:
+  - **Output**: live output (follow, wrap, download)
+  - **Details**: provider, rate, cost so far, duration against its timeout, allowance used, failure kind, exit code
+  - **Attempts**: every failover attempt of its call
+  - **Error**: the remote traceback, if your function raised (opened first for failed jobs)
+  - **Cancel job** (asks first), and a button to copy a link to the job
 
-**Volumes**
-- writable volumes with their file counts and sizes
+### Prices
+
+Pick a GPU model (or CPU only) to compare across every provider set up here. Each model's chip shows its cheapest price per GPU-hour.
+
+- narrow by GPU count, minimum vCPUs and memory
+- set how many hours to run, to see the list cost and what it would cost **you** after free allowances and credits
+- compare by price per hour, per GPU-hour, or your cost
+- the chart ranks the offers, cheapest first. Hover a bar for the details
+- the table lists every matching offer, with tags for free offers, allowances, how many hours an allowance covers, offers `free_only` would block, providers outside `auto_providers`, and each offer's longest allowed job
+- providers that aren't set up are listed at the end, because their prices can't be read without credentials
+
+This page asks every ready provider for its offers, not only those in `auto_providers`. That's the same comparison as `ncpt prices`.
+
+### Providers
+
+One card per provider: ready or not (and how to set it up, with the command to copy), capabilities, free allowances, and offers (the cheapest first; expand to see all).
+
+### Volumes
+
+Writable volumes with their file counts, sizes and last change.
+
+### Settings
+
+Version, default and auto providers, `free_only`, home storage, state directory and config file. Also a **Clean up** button (same as `ncpt cleanup`), the CLI commands for everything on the dashboard, and the effective configuration with credentials masked.
 
 ## Refreshing
 
 | What | When |
 | --- | --- |
-| jobs and job output | every 3 seconds |
-| provider offers and quotas | every minute, or when you press **Refresh** |
+| jobs, overview figures, an open job's output | every 2 to 3 seconds |
+| provider offers, prices and allowances | every minute, or when you press refresh (or `r`) |
 
-Offers and quotas can call provider APIs, so they're fetched only for providers in `auto_providers`, or for the default provider.
+Offers and allowances can call provider APIs, so the server asks each provider at most once a minute. A provider that takes more than 45 seconds is reported as not answering, so it can't hold up the page. Polling pauses while the tab is hidden.
+
+## Keyboard
+
+| Key | |
+| --- | --- |
+| `/` | search jobs |
+| `r` | refresh from providers |
+| `g` then `o`, `j`, `p`, `v`, `s` | go to Overview, Jobs, Prices, Volumes, Settings |
+| `Esc` | close the job drawer |
 
 ## Links and theme
 
-- Adding `&job=<job id>` to the URL (after the token) opens that job's details directly.
+- `#/jobs/<job id>` opens that job's details. The URL the command prints also accepts `&job=<job id>` or `&page=<page>` after the token.
 - The page follows your system's light or dark theme. The moon button switches it.
 
 ## Security

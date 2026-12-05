@@ -80,6 +80,27 @@ def gpu_type_matches(wanted: str, offered: str) -> bool:
     return False
 
 
+GPU_FAMILIES: tuple[str, ...] = (
+    "B200", "H200", "H100", "MI300X", "A100", "L40S", "L40", "L4", "A10", "A40",
+    "RTX PRO 6000", "RTX 6000", "A6000", "RTX 4090", "RTX 3090", "V100", "T4", "P100", "P4", "K80",
+)  # fmt: skip
+"""Known GPU models, most specific first where one name is a prefix of another (L40S before L40)."""
+
+_GPU_NOISE = re.compile(r"^(\d+GB|SXM\d*|PCIE|NVL|HBM\d*E?)$")
+
+
+def gpu_family(name: str) -> str:
+    """The GPU model without vendor or memory variant: ``"NVIDIA A100-SXM4-80GB"`` -> ``"A100"``.
+
+    ``A10G`` counts as ``A10``. Unknown models keep their own name, cleaned up.
+    """
+    for family in GPU_FAMILIES:
+        if gpu_type_matches(family, name):
+            return family
+    tokens = [t for t in _gpu_tokens(name) if not _GPU_NOISE.match(t)]
+    return " ".join(tokens) or name
+
+
 class ComputeOffer(BaseModel):
     """A unit of hardware a provider can run a workload on."""
 

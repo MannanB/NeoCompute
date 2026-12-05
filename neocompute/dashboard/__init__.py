@@ -27,7 +27,7 @@ from importlib import resources
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from neocompute import admin
+from neocompute import __version__, admin
 from neocompute.errors import ComputeError, JobNotFoundError
 
 log = logging.getLogger("neocompute.dashboard")
@@ -35,21 +35,50 @@ log = logging.getLogger("neocompute.dashboard")
 JOB_REFRESH_SECONDS = 4.0
 SLOW_CACHE_SECONDS = 60.0
 
+_FONTS = {"/fonts/manrope.woff2": "manrope.woff2"}
+"""Fonts the page loads: Manrope (SIL Open Font License, see static/fonts/Manrope-OFL.txt)."""
+
 
 class _Cache:
+    """Values that are slow to compute (they may call provider APIs), kept for a while.
+
+    Concurrent requests for the same key wait for one computation instead of each
+    starting their own.
+    """
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._key_locks: dict[str, threading.Lock] = {}
         self._values: dict[str, tuple[float, Any]] = {}
 
-    def get(self, key: str, ttl: float, compute: Callable[[], Any], force: bool = False) -> Any:
+    def _fresh(self, key: str, ttl: float) -> tuple[bool, Any]:
         with self._lock:
             hit = self._values.get(key)
-            if hit and not force and time.monotonic() - hit[0] < ttl:
-                return hit[1]
-        value = compute()
+        if hit and time.monotonic() - hit[0] < ttl:
+            return True, hit[1]
+        return False, None
+
+    def get(self, key: str, ttl: float, compute: Callable[[], Any], force: bool = False) -> Any:
+        if not force:
+            found, value = self._fresh(key, ttl)
+            if found:
+                return value
         with self._lock:
-            self._values[key] = (time.monotonic(), value)
-        return value
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
+        started = time.monotonic()
+        with key_lock:
+            with self._lock:
+                hit = self._values.get(key)
+            if hit and hit[0] >= started:  # computed by another request while this one waited
+                return hit[1]
+            if not force:
+                found, value = self._fresh(key, ttl)
+                if found:
+                    return value
+            value = compute()
+            with self._lock:
+                self._values[key] = (time.monotonic(), value)
+            return value
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -75,7 +104,7 @@ class DashboardServer(ThreadingHTTPServer):
             if time.monotonic() - self._last_refresh >= JOB_REFRESH_SECONDS:
                 asyncio.run(admin.refresh_unfinished())
                 self._last_refresh = time.monotonic()
-        except Exception as exc:  # a provider being down must not break the page
+        except (Exception, SystemExit) as exc:  # a provider being down must not break the page
             log.debug("Refresh failed: %s", exc)
         finally:
             self._refresh_lock.release()
@@ -90,17 +119,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # Helpers
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(self, status: int, body: bytes, content_type: str, cache: bool = False) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
-            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
         self.wfile.write(body)
@@ -136,6 +165,9 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path in ("/", "/index.html"):
             page = resources.files("neocompute.dashboard").joinpath("static/index.html").read_bytes()
             return self._send(200, page, "text/html; charset=utf-8")
+        if method == "GET" and path in _FONTS:
+            font = resources.files("neocompute.dashboard").joinpath("static/fonts", _FONTS[path]).read_bytes()
+            return self._send(200, font, "font/woff2", cache=True)
         if not path.startswith("/api/"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         if not self._authorized():
@@ -151,17 +183,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             log.exception("Dashboard API error")
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+        except SystemExit as exc:  # a provider SDK called exit(): answer instead of dropping the connection
+            log.warning("A provider library tried to exit (%s) during %s", exc.code, path)
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"a provider library tried to exit (code {exc.code})")
 
     def _api(self, method: str, parts: list[str], query: dict[str, str]) -> None:
         cache = self.server.cache
         force = query.get("refresh") == "1"
         match (method, parts):
+            case ("GET", ["health"]):
+                self._json({"ok": True, "version": __version__})
             case ("GET", ["summary"]):
                 self.server.refresh_jobs()
-                self._json(admin.summary())
+                self._json(admin.summary(days=int(_number(query.get("days"), 14))))
             case ("GET", ["jobs"]):
                 self.server.refresh_jobs()
-                limit = min(int(query.get("limit", 200)), 1000)
+                limit = int(min(max(_number(query.get("limit"), 200), 1), 5000))
                 self._json(
                     admin.list_jobs(
                         state=query.get("state") or None,
@@ -178,18 +215,45 @@ class Handler(BaseHTTPRequestHandler):
             case ("POST", ["jobs", identifier, "cancel"]):
                 self._json(asyncio.run(admin.cancel_job(identifier)))
             case ("POST", ["cleanup"]):
-                days = float(query.get("older_than_days", 7))
+                days = max(_number(query.get("older_than_days"), 7), 0)
                 self._json({"cleaned": asyncio.run(admin.cleanup(older_than=timedelta(days=days)))})
             case ("GET", ["providers"]):
                 self._json(cache.get("providers", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.providers_overview()), force))
+            case ("GET", ["usage"]):
+                days = min(max(_number(query.get("days"), 30), 1), 366)
+                self._json(cache.get(f"usage-{days:g}", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.usage_overview(days)), force))
             case ("GET", ["quotas"]):
                 self._json(cache.get("quotas", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.quotas_overview()), force))
+            case ("GET", ["prices"]):
+                catalog = cache.get("catalog", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.offer_catalog()), force)
+                count = query.get("count")
+                self._json(
+                    admin.compare_prices(
+                        catalog,
+                        gpu=query.get("gpu") or None,
+                        gpu_count=int(_number(count, 0)) or None,
+                        cpu=_number(query.get("cpu"), 0) or None,
+                        memory=_number(query.get("memory"), 0) or None,
+                        hours=_number(query.get("hours"), 1),
+                        include_unavailable=query.get("all") == "1",
+                    )
+                )
             case ("GET", ["volumes"]):
                 self._json(cache.get("volumes", SLOW_CACHE_SECONDS, admin.volumes_overview, force))
             case ("GET", ["config"]):
                 self._json(admin.config_dict())
             case _:
                 self._error(HTTPStatus.NOT_FOUND, "no such endpoint")
+
+
+def _number(value: str | None, default: float) -> float:
+    """A query parameter as a finite number; ``ValueError`` (a 400) if it is not one."""
+    if value is None or value == "":
+        return default
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a finite number: {value!r}")
+    return number
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8765, token: str | None = None) -> DashboardServer:

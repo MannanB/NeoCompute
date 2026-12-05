@@ -265,9 +265,10 @@ class ThunderProvider(Provider):
         files = await asyncio.to_thread(bundle.job_files, workload)
         await asyncio.gather(*(storage.put(f"{prefix}/{name}", data) for name, data in files.items()))
         runtime = await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
+        requirements = bundle.requirements(workload, storage.remote_requirements())
         script = bootstrap.render(
             python_version=workload.image.python_version,
-            requirements=bundle.requirements(workload, storage.remote_requirements()),
+            requirements=requirements,
             runtime_url=runtime.url,
             runtime_sha256=runtime.sha256,
             job_url=storage.url_for(prefix),
@@ -298,6 +299,7 @@ class ThunderProvider(Provider):
             script=script,
             env=env,
             python=workload.image.python_version,
+            requirements=requirements,
             timeout=workload.resources.timeout,
         )
         return JobHandle(
@@ -312,7 +314,8 @@ class ThunderProvider(Provider):
         exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in state["env"].items())
         run = (
             f"timeout --signal=TERM --kill-after=30 {int(state['timeout'])} "
-            f"$HOME/.local/bin/uv run --no-project --python {shlex.quote(state['python'])} "
+            f"$HOME/.local/bin/uv run --no-project --python {shlex.quote(state['python'])}"
+            f"{bootstrap.uv_with(state.get('requirements', []))} "
             f"python -c {shlex.quote(state['script'])}"
         )
         body = (

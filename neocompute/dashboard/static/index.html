@@ -3,149 +3,315 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>neocompute</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23257de0'/%3E%3Cpath d='M9 22V10l14 12V10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<title>NeoCompute</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='12 -50 232 232'%3E%3Cdefs%3E%3ClinearGradient id='nc-tone' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='185' y2='0'%3E%3Cstop offset='0' stop-color='%239388FF'/%3E%3Cstop offset='0.5373' stop-color='%239388FF'/%3E%3Cstop offset='0.5373' stop-color='%236258E8'/%3E%3Cstop offset='1' stop-color='%236258E8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23nc-tone)' transform='matrix(1 0 -.43 1 57 16)' d='M0 100V0H23Q26 0 28 3L71.5 57.5Q75 62 75 56V3Q75 0 78 0H185L168 25H116Q102.2 25 102.2 39V61Q102.2 75 116 75H185L168 100H81Q78.5 100 76.3 97L27.2 35.4V100Z'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: light;
-  --page: #f6f6f4;
+  --page: #f5f5f3;
   --surface-1: #ffffff;
-  --surface-2: #f9f9f8;
+  --surface-2: #fafaf9;
+  --surface-3: #f1f1ef;
   --text-primary: #191919;
   --text-secondary: #666666;
   --text-tertiary: #8a8a8a;
-  --grid: #e7e7e7;
+  --grid: #ececea;
   --axis: #c2c2c2;
-  --border: rgba(11,11,11,0.10);
-  --hover: rgba(11,11,11,0.04);
-  --series-1: #257de0;
+  --border: rgba(11,11,11,0.09);
+  --border-strong: rgba(11,11,11,0.16);
+  --hover: rgba(11,11,11,0.035);
+  --selected: rgba(98,88,232,0.08);
+  --series-1: #6258e8;
   --series-2: #f47230;
   --series-3: #00b894;
-  --meter-track: #cce3fd;
-  --meter-fill: #257de0;
+  --muted-mark: #c9cdd3;
+  --meter-track: #e9e7fc;
+  --meter-fill: #6258e8;
   --good: #0aac23;
   --good-text: #006c10;
+  --good-bg: rgba(10,172,35,0.09);
   --warning: #fbb315;
+  --warning-text: #8a5a00;
+  --warning-bg: rgba(251,179,21,0.14);
   --serious: #f18a59;
   --critical: #dc3c3d;
   --critical-text: #b42324;
-  --accent: #257de0;
-  --accent-ink: #ffffff;
+  --critical-bg: rgba(220,60,61,0.08);
+  --brand: #6258e8;
+  --accent: #6258e8;
+  --accent-text: #4f45d6;
+  --accent-bg: rgba(98,88,232,0.09);
+  --on-accent-bg: #6258e8;
   --code-bg: #111214;
   --code-text: #e6e6e6;
-  --shadow: 0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(0,0,0,0.04);
+  --shadow: 0 1px 2px rgba(0,0,0,0.04), 0 2px 10px rgba(0,0,0,0.03);
+  --shadow-pop: 0 10px 40px rgba(0,0,0,0.14);
+  --side-w: 220px;
+  --radius: 12px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0b0b0b;
-  --surface-1: #191919;
-  --surface-2: #151515;
+  --page: #0c0c0c;
+  --surface-1: #171717;
+  --surface-2: #141414;
+  --surface-3: #1f1f1f;
   --text-primary: #efefef;
   --text-secondary: #9c9c9c;
-  --text-tertiary: #7a7a7a;
-  --grid: #303030;
+  --text-tertiary: #737373;
+  --grid: #2a2a2a;
   --axis: #474747;
-  --border: rgba(255,255,255,0.10);
-  --hover: rgba(255,255,255,0.05);
-  --series-1: #338ced;
+  --border: rgba(255,255,255,0.08);
+  --border-strong: rgba(255,255,255,0.16);
+  --hover: rgba(255,255,255,0.045);
+  --selected: rgba(147,136,255,0.15);
+  --series-1: #9388ff;
   --series-2: #e76624;
   --series-3: #00a888;
-  --meter-track: #0e3d7e;
-  --meter-fill: #338ced;
+  --muted-mark: #3d4148;
+  --meter-track: #29255a;
+  --meter-fill: #9388ff;
   --good-text: #53c556;
+  --good-bg: rgba(83,197,86,0.12);
+  --warning-text: #f2c25b;
+  --warning-bg: rgba(251,179,21,0.12);
   --critical-text: #eb6263;
-  --accent: #338ced;
-  --code-bg: #0b0b0b;
+  --critical-bg: rgba(235,98,99,0.12);
+  --brand: #9388ff;
+  --accent: #9388ff;
+  --accent-text: #b4adff;
+  --accent-bg: rgba(147,136,255,0.15);
+  --on-accent-bg: #6258e8;
+  --code-bg: #0a0a0a;
   --shadow: none;
+  --shadow-pop: 0 10px 40px rgba(0,0,0,0.5);
 }
+@font-face { font-family: "Manrope"; src: url("/fonts/manrope.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 * { box-sizing: border-box; }
-html, body { margin: 0; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
 body {
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 500 14px/1.45 "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--page);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
 }
 button, select, input { font: inherit; color: inherit; }
-.wrap { max-width: 1280px; margin: 0 auto; padding: 0 28px 64px; }
+a { color: var(--accent-text); }
+code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+code { background: var(--surface-3); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border); }
+.muted { color: var(--text-secondary); }
+.faint { color: var(--text-tertiary); }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* Header */
-header {
-  position: sticky; top: 0; z-index: 5;
-  background: color-mix(in srgb, var(--page) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(10px);
-  border-bottom: 1px solid var(--border);
+/* App shell */
+.app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; }
+.side {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px;
+  padding: 16px 12px; border-right: 1px solid var(--border); background: var(--surface-2);
 }
-header .wrap { display: flex; align-items: center; gap: 16px; height: 60px; padding-bottom: 0; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
-.brand svg { width: 26px; height: 26px; }
-.pills { display: flex; gap: 6px; flex-wrap: wrap; }
-.pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 10px; border-radius: 999px; font-size: 12px;
-  background: var(--surface-1); border: 1px solid var(--border); color: var(--text-secondary);
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 17px; letter-spacing: -0.045em; padding: 4px 8px 16px; }
+.wordmark { display: inline-block; transform: skewX(-16deg); line-height: 1; font-size: 18px; font-weight: 800; letter-spacing: -0.05em; }
+.wordmark .neo { color: #9388ff; }
+.wordmark .compute { color: #6258e8; }
+.brand svg { width: 36px; height: 16px; flex: none; color: var(--brand); }
+.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav a {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
+  color: var(--text-secondary); text-decoration: none; font-size: 13.5px; font-weight: 500;
 }
-.pill b { color: var(--text-primary); font-weight: 600; }
-.spacer { flex: 1; }
-.live { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
-.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent); }
-.live.stale i { background: var(--warning); }
+.nav a svg { width: 16px; height: 16px; flex: none; opacity: .85; }
+.nav a:hover { background: var(--hover); color: var(--text-primary); }
+.nav a[aria-current="page"] { background: var(--surface-1); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border); }
+.nav a .count { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--accent-text); background: var(--accent-bg); border-radius: 999px; padding: 0 7px; }
+.nav a .count:empty { display: none; }
+.side-foot { margin-top: auto; font-size: 12px; color: var(--text-tertiary); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.conn { display: inline-flex; align-items: center; gap: 6px; }
+.conn i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+.conn.down i { background: var(--critical); }
+
+.main { min-width: 0; display: flex; flex-direction: column; }
+.top {
+  position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 12px;
+  height: 58px; padding: 0 28px; border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--page) 86%, transparent); backdrop-filter: saturate(1.4) blur(10px);
+}
+.top h1 { font-size: 16px; font-weight: 620; margin: 0; letter-spacing: -0.01em; }
+.top .sub { color: var(--text-secondary); font-size: 12.5px; }
+.top .spacer { flex: 1; }
+.updated { font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.menu-btn { display: none; }
+.content { padding: 22px 28px 64px; max-width: 1440px; width: 100%; }
+.page { display: none; flex-direction: column; gap: 16px; }
+.page.active { display: flex; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  input[type="search"] { width: 100%; }
+  .search { flex: 1 1 200px; }
+  .side { position: fixed; inset: 0 auto 0 0; width: 240px; z-index: 30; transform: translateX(-100%); transition: transform .18s ease; box-shadow: var(--shadow-pop); }
+  .side.open { transform: none; }
+  .menu-btn { display: inline-grid; }
+  .top { padding: 0 16px; }
+  .content { padding: 16px 16px 48px; }
+  .top .sub { display: none; }
+}
+
+/* Controls */
 .icon-btn {
-  display: inline-grid; place-items: center; width: 32px; height: 32px;
-  border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); cursor: pointer;
+  display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); cursor: pointer; color: var(--text-secondary);
 }
-.icon-btn:hover { background: var(--hover); }
+.icon-btn:hover { background: var(--hover); color: var(--text-primary); }
 .icon-btn svg { width: 16px; height: 16px; }
+.icon-btn.sm { width: 26px; height: 26px; border-radius: 6px; }
+.icon-btn.sm svg { width: 13px; height: 13px; }
+.icon-btn.busy svg { animation: spin 0.9s linear infinite; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-1); cursor: pointer; font-size: 13px; white-space: nowrap;
+}
+.btn:hover { background: var(--hover); }
+a.btn { text-decoration: none; color: var(--text-primary); }
+.btn svg { width: 14px; height: 14px; }
+.btn.primary { background: var(--on-accent-bg); border-color: var(--on-accent-bg); color: #fff; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.danger { color: var(--critical-text); }
+.btn.danger:hover { background: var(--critical-bg); }
+.btn[disabled] { opacity: .5; cursor: default; }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.toolbar .spacer { flex: 1; }
+.field { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+select, input[type="search"], input[type="number"], input[type="text"] {
+  height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); padding: 0 10px; min-width: 0;
+}
+select { padding-right: 26px; }
+input[type="number"] { width: 90px; font-variant-numeric: tabular-nums; }
+input[type="search"] { width: 240px; }
+.search { position: relative; display: inline-flex; }
+.search input { padding-left: 30px; padding-right: 28px; }
+.search svg { position: absolute; left: 9px; top: 9px; width: 14px; height: 14px; color: var(--text-tertiary); pointer-events: none; }
+.search kbd { position: absolute; right: 8px; top: 7px; font: 11px ui-monospace, monospace; color: var(--text-tertiary); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; pointer-events: none; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; background: var(--surface-1); flex: 0 1 auto; max-width: 100%; scrollbar-width: none; }
+.seg button { border: 0; background: none; padding: 0 11px; height: 30px; cursor: pointer; color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button:hover { color: var(--text-primary); }
+.seg button.on { background: var(--selected); color: var(--text-primary); font-weight: 600; }
+.seg button .n { color: var(--text-tertiary); font-weight: 400; margin-left: 5px; font-variant-numeric: tabular-nums; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer; user-select: none; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent-text); cursor: pointer; font-size: 12.5px; }
+.link-btn:hover { text-decoration: underline; }
+a.link-btn { text-decoration: none; }
 
-/* Layout */
-h2 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: 0; }
-.section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; }
-.section-head .sub { color: var(--text-secondary); font-size: 12px; }
-.section-head .spacer { flex: 1; }
-.card {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
-  padding: 18px 20px; box-shadow: var(--shadow);
-}
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 24px 0 14px; }
-.grid-2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; margin-bottom: 14px; }
-.grid-2b { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
-@media (max-width: 980px) {
-  .kpis { grid-template-columns: repeat(2, 1fr); }
-  .grid-2, .grid-2b { grid-template-columns: 1fr; }
-}
+/* Cards */
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
+.card-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px 0; min-height: 44px; flex-wrap: wrap; }
+.card-head h2 { font-size: 13.5px; font-weight: 620; margin: 0; }
+.card-head .sub { color: var(--text-secondary); font-size: 12px; }
+.card-head .spacer { flex: 1; }
+.card-body { padding: 14px 18px 18px; }
+.card-body.flush { padding: 8px 0 4px; }
+.grid { display: grid; gap: 16px; }
+.cols-main { grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); }
+.cols-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+@media (max-width: 1100px) { .cols-main, .cols-even { grid-template-columns: 1fr; } }
 
 /* Stat tiles */
-.tile .label { color: var(--text-secondary); font-size: 12px; }
-.tile .value { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; margin-top: 4px; }
-.tile .note { color: var(--text-secondary); font-size: 12px; margin-top: 2px; min-height: 17px; }
+.tile { padding: 14px 16px; }
+.tile .label { color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.tile .value { font-size: 26px; font-weight: 620; letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .value small { font-size: 14px; font-weight: 500; color: var(--text-secondary); letter-spacing: 0; margin-left: 2px; }
+.tile .note { color: var(--text-secondary); font-size: 12px; margin-top: 4px; min-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .note b { color: var(--text-primary); font-weight: 600; }
 
-/* Chart */
-.chart-wrap { position: relative; }
-.chart-wrap svg { display: block; width: 100%; height: 220px; overflow: visible; }
-.chart-wrap .bar { transition: opacity .12s; }
-.chart-wrap .hit:hover + .col .bar, .chart-wrap .col.hover .bar { opacity: 0.82; }
+/* Tables */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th {
+  text-align: left; font-weight: 500; font-size: 12px; color: var(--text-secondary); padding: 8px 12px;
+  border-bottom: 1px solid var(--grid); white-space: nowrap; background: var(--surface-1); position: sticky; top: 0; z-index: 1;
+}
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--text-primary); }
+th .arrow { display: inline-block; width: 10px; margin-left: 3px; color: var(--accent-text); }
+td { padding: 9px 12px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th:first-child, td:first-child { padding-left: 18px; }
+th:last-child, td:last-child { padding-right: 18px; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover { background: var(--hover); }
+tr.selected { background: var(--selected) !important; }
+.fn { font-weight: 560; }
+.where b { font-weight: 500; }
+.where span { color: var(--text-secondary); }
+.attempt-tag { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; margin-left: 6px; white-space: nowrap; }
+.pager { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 10px 18px 14px; font-size: 12.5px; color: var(--text-secondary); border-top: 1px solid var(--grid); }
+.dense td { padding-top: 6px; padding-bottom: 6px; }
+
+/* Badges + tags */
+.badge { display: inline-flex; align-items: center; vertical-align: middle; gap: 6px; font-size: 12.5px; white-space: nowrap; }
+.badge svg { width: 14px; height: 14px; flex: none; }
+.badge.succeeded svg { color: var(--good); }
+.badge.failed svg { color: var(--critical); }
+.badge.cancelled svg { color: var(--serious); }
+.badge.running svg, .badge.pending svg, .badge.submitting svg { color: var(--accent); }
+.badge .why { color: var(--text-secondary); }
+.spin { animation: spin 1.1s linear infinite; transform-origin: center; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 18px; border-radius: 5px; padding: 0 7px; white-space: nowrap; border: 1px solid var(--border); color: var(--text-secondary); }
+.tag.good { background: var(--good-bg); color: var(--good-text); border-color: transparent; }
+.tag.warn { background: var(--warning-bg); color: var(--warning-text); border-color: transparent; }
+.tag.bad { background: var(--critical-bg); color: var(--critical-text); border-color: transparent; }
+.tag.info { background: var(--accent-bg); color: var(--accent-text); border-color: transparent; }
+.tag.off { text-decoration: line-through; opacity: .6; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--axis); }
+.dot.good { background: var(--good); }
+.dot.warn { background: var(--warning); }
+.dot.bad { background: var(--critical); }
+
+/* Empty + error states */
+.empty { color: var(--text-secondary); font-size: 13px; padding: 28px 18px; text-align: center; }
+.empty .big { font-size: 14px; color: var(--text-primary); font-weight: 560; margin-bottom: 4px; }
+.banner { padding: 11px 14px; border-radius: 10px; border: 1px solid var(--critical); color: var(--critical-text); background: var(--critical-bg); display: none; align-items: center; gap: 10px; font-size: 13px; margin-bottom: 16px; }
+.banner.show { display: flex; }
+.banner .spacer { flex: 1; }
+.loading { opacity: .55; transition: opacity .2s; pointer-events: none; }
+.skeleton { color: var(--text-tertiary); }
+
+/* Charts */
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
 .axis-text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); }
+.bar-label { fill: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 560; }
+.bar-name { fill: var(--text-primary); font-size: 12.5px; }
+.bar-meta { fill: var(--text-secondary); font-size: 11.5px; }
+.mark { transition: opacity .12s; }
+.hovered .mark { opacity: .78; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .tooltip {
-  position: absolute; pointer-events: none; z-index: 3;
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-  padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.12);
-  min-width: 140px; opacity: 0; transform: translateY(4px); transition: opacity .1s, transform .1s;
+  position: absolute; pointer-events: none; z-index: 4; left: 0; top: 0;
+  background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: 8px;
+  padding: 8px 10px; font-size: 12px; box-shadow: var(--shadow-pop); min-width: 160px; max-width: 300px;
+  opacity: 0; transition: opacity .08s;
 }
-.tooltip.show { opacity: 1; transform: none; }
-.tooltip .t-title { color: var(--text-secondary); margin-bottom: 4px; }
-.tooltip .row { display: flex; align-items: center; gap: 8px; }
-.tooltip .row .key { width: 10px; height: 2px; border-radius: 1px; }
-.tooltip .row b { font-weight: 600; min-width: 18px; text-align: right; font-variant-numeric: tabular-nums; }
-.tooltip .row span { color: var(--text-secondary); }
-.toggle-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
-.toggle-link:hover { text-decoration: underline; }
+.tooltip.show { opacity: 1; }
+.tooltip .t-title { color: var(--text-secondary); margin-bottom: 5px; }
+.tooltip .t-row { display: flex; align-items: center; gap: 8px; line-height: 1.6; }
+.tooltip .t-row .key { width: 10px; height: 2px; border-radius: 1px; flex: none; }
+.tooltip .t-row b { font-weight: 620; font-variant-numeric: tabular-nums; }
+.tooltip .t-row span { color: var(--text-secondary); }
+.tooltip .t-note { color: var(--text-secondary); margin-top: 5px; border-top: 1px solid var(--grid); padding-top: 5px; }
 
 /* Meters */
 .meters { display: flex; flex-direction: column; gap: 16px; }
-.meter-row .top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.meter-row .top-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+.meter-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter-row .name b { font-weight: 600; }
 .meter-row .name span { color: var(--text-secondary); }
 .meter-row .fig { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
@@ -155,236 +321,351 @@ h2 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: 0; }
 .meter .held { background: repeating-linear-gradient(135deg, var(--meter-fill) 0 2px, transparent 2px 5px); }
 .meter.warn .used { background: var(--warning); }
 .meter.crit .used { background: var(--critical); }
-.meter-row .foot { font-size: 11.5px; color: var(--text-tertiary); display: flex; justify-content: space-between; }
-.empty { color: var(--text-secondary); font-size: 13px; padding: 18px 0; text-align: center; }
-.empty code { font-size: 12px; background: var(--surface-2); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); }
+.meter.full .used { background: var(--good); border-radius: 4px; }
+.meter-row .foot { font-size: 11.5px; color: var(--text-tertiary); display: flex; gap: 8px; justify-content: space-between; }
 
-/* Filters + table */
-.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.filters select, .filters input {
-  height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1);
-  padding: 0 10px;
+/* Lists */
+.list { display: flex; flex-direction: column; }
+.list-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 18px; border-top: 1px solid var(--grid); cursor: pointer; }
+.list-item:first-child { border-top: 0; }
+.list-item:hover { background: var(--hover); }
+.list-item .t1 { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-item .t2 { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-item .r { font-size: 12px; color: var(--text-secondary); text-align: right; white-space: nowrap; }
+
+/* Prices */
+.hw-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 11px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--surface-1); cursor: pointer; min-width: 74px; text-align: left;
 }
-.filters input { width: 220px; }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
-.seg button { border: 0; background: none; padding: 0 12px; height: 30px; cursor: pointer; color: var(--text-secondary); font-size: 13px; }
-.seg button + button { border-left: 1px solid var(--border); }
-.seg button.on { background: var(--hover); color: var(--text-primary); font-weight: 600; }
-.seg button .n { color: var(--text-tertiary); font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-secondary); padding: 8px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-td { padding: 10px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--hover); }
-tbody tr:last-child td { border-bottom: 0; }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
-.muted { color: var(--text-secondary); }
-.fn { font-weight: 550; }
-.where { color: var(--text-secondary); }
-.where b { color: var(--text-primary); font-weight: 500; }
-.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; }
-.badge svg { width: 14px; height: 14px; flex: none; }
-.badge.succeeded svg { color: var(--good); }
-.badge.failed svg { color: var(--critical); }
-.badge.cancelled svg { color: var(--serious); }
-.badge.running svg, .badge.pending svg, .badge.submitting svg { color: var(--accent); }
-.badge .why { color: var(--text-secondary); }
-.spin { animation: spin 1.1s linear infinite; transform-origin: center; }
-@keyframes spin { to { transform: rotate(360deg); } }
-.attempt { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
-.table-scroll { overflow-x: auto; margin: 0 -10px; }
-.dim-load { opacity: 0.55; transition: opacity .2s; }
+.chip:hover { border-color: var(--border-strong); }
+.chip b { font-size: 13px; font-weight: 620; }
+.chip span { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.chip.on { border-color: var(--accent); background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
+.price-controls { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; padding: 14px 18px; border-top: 1px solid var(--grid); }
+.missing { font-size: 12.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
+.missing b { color: var(--text-primary); font-weight: 560; }
 
 /* Providers */
-.providers { display: grid; gap: 2px; }
-.prov { display: grid; grid-template-columns: 24px 1fr; gap: 10px; align-items: start; padding: 10px 6px; border-radius: 8px; }
-.prov:hover { background: var(--hover); }
-.prov .dot { width: 9px; height: 9px; border-radius: 50%; margin: 6px 0 0 7px; background: var(--axis); }
-.prov.ready .dot { background: var(--good); }
-.prov .pname { font-weight: 600; }
-.prov .pname small { font-weight: 400; color: var(--text-secondary); margin-left: 6px; }
-.prov .reason { color: var(--text-secondary); font-size: 12.5px; }
-.prov .caps { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
-.prov details { margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
-.prov summary { cursor: pointer; list-style: none; }
-.prov summary::-webkit-details-marker { display: none; }
-.prov summary::before { content: "›"; display: inline-block; width: 12px; transition: transform .15s; }
-.prov details[open] summary::before { transform: rotate(90deg); }
-.prov .offer-list { columns: 2; column-gap: 18px; margin: 6px 0 0 12px; font-variant-numeric: tabular-nums; }
-.prov .offer-list div { break-inside: avoid; }
-.cap { font-size: 11px; border: 1px solid var(--border); border-radius: 5px; padding: 0 6px; color: var(--text-secondary); white-space: nowrap; }
-.cap.off { text-decoration: line-through; opacity: 0.6; }
-.offers { font-size: 12px; color: var(--text-secondary); margin-top: 3px; }
+.prov-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-items: start; }
+.prov-card .card-head { padding-bottom: 2px; }
+.prov-card .pname { font-size: 15px; font-weight: 640; }
+.prov-card .reason { font-size: 13px; color: var(--text-secondary); }
+.prov-card .caps { display: flex; gap: 5px; flex-wrap: wrap; }
+.prov-card .section { padding: 12px 18px; border-top: 1px solid var(--grid); }
+.prov-card .section:first-of-type { border-top: 0; }
+.prov-card .section h3 { font-size: 12px; font-weight: 560; color: var(--text-secondary); margin: 0 0 8px; }
+.prov-card table td, .prov-card table th { padding: 5px 8px; font-size: 12.5px; }
+.prov-card table td:first-child, .prov-card table th:first-child { padding-left: 0; }
+.prov-card table td:last-child, .prov-card table th:last-child { padding-right: 0; }
+.prov-card.unready { background: var(--surface-2); box-shadow: none; }
+
+/* Settings */
+dl.facts { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; }
+dl.facts dt { color: var(--text-secondary); }
+dl.facts dd { margin: 0; word-break: break-word; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+pre.code {
+  margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px;
+  font: 12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-word; overflow: auto;
+}
+.cli-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13px; align-items: baseline; }
 
 /* Drawer */
-.scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.25); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 10; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.28); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 20; }
 .scrim.open { opacity: 1; pointer-events: auto; }
 .drawer {
-  position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); z-index: 11;
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(780px, 100vw); z-index: 21;
   background: var(--surface-1); border-left: 1px solid var(--border);
   transform: translateX(100%); transition: transform .2s ease; display: flex; flex-direction: column;
-  box-shadow: -12px 0 40px rgba(0,0,0,0.12);
+  box-shadow: var(--shadow-pop); visibility: hidden;
 }
-.drawer.open { transform: none; }
-.drawer-head { padding: 18px 22px 14px; border-bottom: 1px solid var(--grid); display: flex; gap: 12px; align-items: flex-start; }
-.drawer-head .title { font-size: 17px; font-weight: 600; }
-.drawer-head .ids { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
-.drawer-body { padding: 16px 22px 24px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 18px; }
-dl.facts { display: grid; grid-template-columns: 130px 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
-dl.facts dt { color: var(--text-secondary); }
-dl.facts dd { margin: 0; word-break: break-word; }
-.timeline { display: flex; flex-direction: column; gap: 0; }
-.tl { display: grid; grid-template-columns: 22px 1fr; gap: 10px; position: relative; padding-bottom: 12px; }
-.tl:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 18px; bottom: 0; width: 1px; background: var(--grid); }
-.tl .n { width: 21px; height: 21px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; color: var(--text-secondary); background: var(--surface-1); }
-.tl .msg { color: var(--text-secondary); font-size: 12.5px; }
+.drawer.open { transform: none; visibility: visible; }
+.drawer-head { padding: 16px 20px 0; display: flex; gap: 10px; align-items: flex-start; }
+.drawer-head .title { font-size: 17px; font-weight: 620; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.drawer-head .ids { color: var(--text-secondary); font-size: 12px; margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.copy { display: inline-flex; align-items: center; gap: 4px; background: none; border: 1px solid transparent; border-radius: 5px; padding: 0 4px; cursor: pointer; color: inherit; font: inherit; }
+.copy:hover { border-color: var(--border); background: var(--hover); }
+.copy svg { width: 11px; height: 11px; opacity: .6; }
+.drawer-tabs { display: flex; gap: 2px; padding: 12px 20px 0; border-bottom: 1px solid var(--grid); }
+.drawer-tabs button { border: 0; background: none; padding: 8px 10px; cursor: pointer; font-size: 13px; color: var(--text-secondary); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.drawer-tabs button:hover { color: var(--text-primary); }
+.drawer-tabs button.on { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent); }
+.drawer-tabs button .n { font-size: 11px; color: var(--text-tertiary); margin-left: 4px; }
+.drawer-body { padding: 16px 20px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.drawer-body .pane { display: none; flex-direction: column; gap: 12px; min-height: 0; flex: 1; }
+.drawer-body .pane.on { display: flex; }
 pre.logs {
   margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 14px 16px;
-  font: 12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-word;
-  max-height: 46vh; overflow: auto;
+  font: 12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; overflow: auto; flex: 1; min-height: 240px;
 }
-.btn {
-  height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border);
-  background: var(--surface-1); cursor: pointer; font-size: 13px;
-}
-.btn:hover { background: var(--hover); }
-.btn.danger { color: var(--critical-text); }
-.btn[disabled] { opacity: .5; cursor: default; }
+pre.logs.wrap { white-space: pre-wrap; word-break: break-word; }
+.timeline { display: flex; flex-direction: column; }
+.tl { display: grid; grid-template-columns: 24px 1fr; gap: 12px; position: relative; padding-bottom: 14px; }
+.tl:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 22px; bottom: 0; width: 1px; background: var(--grid); }
+.tl .n { width: 23px; height: 23px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; color: var(--text-secondary); background: var(--surface-1); }
+.tl .msg { color: var(--text-secondary); font-size: 12.5px; margin-top: 2px; word-break: break-word; }
+.tl.current .n { border-color: var(--accent); color: var(--accent-text); }
+
+/* Dialog + toast */
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0;
   background: var(--text-primary); color: var(--surface-1); padding: 9px 14px; border-radius: 8px; font-size: 13px;
-  transition: all .2s; z-index: 20; pointer-events: none;
+  transition: all .2s; z-index: 40; pointer-events: none; max-width: 80vw;
 }
 .toast.show { opacity: 1; transform: translateX(-50%); }
-.err-banner { margin-top: 18px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--critical); color: var(--critical-text); display: none; }
-.err-banner.show { display: block; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-@media (forced-colors: active) { .meter .used, .meter .held { forced-color-adjust: none; } }
+dialog { border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-1); color: var(--text-primary); padding: 20px 22px; box-shadow: var(--shadow-pop); max-width: 440px; }
+dialog::backdrop { background: rgba(0,0,0,0.35); }
+dialog h3 { margin: 0 0 6px; font-size: 15px; }
+dialog p { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (forced-colors: active) { .meter .used, .meter .held, .dot { forced-color-adjust: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
-<header>
-  <div class="wrap">
+<div class="app">
+  <nav class="side" id="side" aria-label="Sections">
     <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M9 22V10l14 12V10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      neocompute
+      <svg viewBox="12 14 232 104" aria-hidden="true"><defs><linearGradient id="nc-tone" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="185" y2="0"><stop offset="0" stop-color="#9388FF"/><stop offset="0.5373" stop-color="#9388FF"/><stop offset="0.5373" stop-color="#6258E8"/><stop offset="1" stop-color="#6258E8"/></linearGradient></defs><path fill="url(#nc-tone)" transform="matrix(1 0 -.43 1 57 16)" d="M0 100V0H23Q26 0 28 3L71.5 57.5Q75 62 75 56V3Q75 0 78 0H185L168 25H116Q102.2 25 102.2 39V61Q102.2 75 116 75H185L168 100H81Q78.5 100 76.3 97L27.2 35.4V100Z"/></svg>
+      <span class="wordmark"><span class="neo">Neo</span><span class="compute">Compute</span></span>
     </div>
-    <div class="pills" id="pills"></div>
-    <div class="spacer"></div>
-    <span class="live" id="live"><i></i><span id="live-text">Connecting…</span></span>
-    <button class="icon-btn" id="theme" title="Toggle theme" aria-label="Toggle theme">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    </button>
-  </div>
-</header>
-
-<main class="wrap">
-  <div class="err-banner" id="err"></div>
-
-  <section class="kpis" aria-label="Overview">
-    <div class="card tile"><div class="label">Jobs, last 30 days</div><div class="value" id="k-jobs">–</div><div class="note" id="k-jobs-note"></div></div>
-    <div class="card tile"><div class="label">Running now</div><div class="value" id="k-running">–</div><div class="note" id="k-running-note"></div></div>
-    <div class="card tile"><div class="label">Success rate</div><div class="value" id="k-success">–</div><div class="note" id="k-success-note"></div></div>
-    <div class="card tile"><div class="label">Compute at list price</div><div class="value" id="k-spend">–</div><div class="note">last 30 days, before free credit</div></div>
-  </section>
-
-  <section class="grid-2">
-    <div class="card">
-      <div class="section-head">
-        <h2>Jobs per day</h2><span class="sub">last 14 days</span>
-        <span class="spacer"></span>
-        <div class="legend" id="legend"></div>
-        <button class="toggle-link" id="chart-table-toggle">Table</button>
-      </div>
-      <div class="chart-wrap" id="chart"></div>
-      <div id="chart-table" hidden></div>
+    <div class="nav" id="nav"></div>
+    <div class="side-foot">
+      <span class="conn" id="conn"><i></i><span>connected</span></span>
+      <span id="version"></span>
     </div>
-    <div class="card">
-      <div class="section-head"><h2>Free allowances</h2><span class="sub">used · held by running jobs · left</span></div>
-      <div class="meters" id="quotas"><div class="empty">Loading…</div></div>
-    </div>
-  </section>
+  </nav>
 
-  <section class="card">
-    <div class="section-head" style="flex-wrap: wrap; row-gap: 10px;">
-      <h2>Jobs</h2>
+  <div class="main">
+    <header class="top">
+      <button class="icon-btn menu-btn" id="menu" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <h1 id="page-title">Overview</h1>
       <span class="spacer"></span>
-      <div class="filters">
-        <div class="seg" id="state-filter" role="group" aria-label="Filter by state"></div>
-        <select id="provider-filter" aria-label="Filter by provider"><option value="">All providers</option></select>
-        <input id="search" type="search" placeholder="Search function or id" aria-label="Search">
-      </div>
-    </div>
-    <div class="table-scroll">
-      <table>
-        <thead><tr><th>Function</th><th>State</th><th>Where</th><th class="num">Duration</th><th class="num">Cost/h</th><th class="num">Started</th><th>Job</th></tr></thead>
-        <tbody id="jobs"></tbody>
-      </table>
-    </div>
-    <div class="empty" id="jobs-empty" hidden></div>
-  </section>
+      <span class="updated" id="updated" aria-live="polite"></span>
+      <button class="icon-btn" id="refresh" title="Refresh everything (r)" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+      <button class="icon-btn" id="theme" title="Toggle theme" aria-label="Toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </header>
 
-  <section class="grid-2b">
-    <div class="card">
-      <div class="section-head"><h2>Providers</h2><span class="sub">“auto” tries them in this order</span><span class="spacer"></span><button class="toggle-link" id="prov-refresh">Refresh</button></div>
-      <div class="providers" id="providers"><div class="empty">Loading…</div></div>
-    </div>
-    <div class="card">
-      <div class="section-head"><h2>Volumes</h2><span class="sub">writable volumes in your home</span></div>
-      <div id="volumes"><div class="empty">Loading…</div></div>
-    </div>
-  </section>
-</main>
+    <main class="content">
+      <div class="banner" id="banner"><span id="banner-text"></span><span class="spacer"></span><button class="btn" id="banner-retry">Retry</button></div>
+
+      <!-- Overview -->
+      <section class="page" data-page="overview" aria-label="Overview">
+        <div class="toolbar">
+          <div class="seg" id="range" role="group" aria-label="Time range"></div>
+          <span class="muted" id="range-note" style="font-size:12.5px"></span>
+          <span class="spacer"></span>
+          <a class="btn" href="#/prices">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Compare prices</a>
+        </div>
+        <div class="tiles" id="tiles"></div>
+        <div class="grid cols-main">
+          <div class="card">
+            <div class="card-head">
+              <h2 id="activity-title">Activity</h2>
+              <span class="spacer"></span>
+              <div class="legend" id="activity-legend"></div>
+              <div class="seg" id="activity-metric" role="group" aria-label="Activity metric"></div>
+            </div>
+            <div class="card-body"><div class="chart" id="activity"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Free allowances</h2><span class="spacer"></span><a class="link-btn" href="#/providers">All providers</a></div>
+            <div class="card-body"><div class="meters" id="allowances"><div class="skeleton">Loading…</div></div></div>
+          </div>
+        </div>
+        <div class="grid cols-main">
+          <div class="card">
+            <div class="card-head"><h2>Usage by provider</h2><span class="sub" id="usage-sub"></span></div>
+            <div class="card-body flush"><div class="table-wrap" id="usage-table"><div class="empty skeleton">Loading…</div></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Needs attention</h2><span class="spacer"></span><a class="link-btn" href="#/jobs">All jobs</a></div>
+            <div class="card-body flush"><div class="list" id="attention"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Jobs -->
+      <section class="page" data-page="jobs" aria-label="Jobs">
+        <div class="toolbar">
+          <div class="seg" id="state-filter" role="group" aria-label="Filter by state"></div>
+          <select id="provider-filter" aria-label="Provider"></select>
+          <select id="function-filter" aria-label="Function"></select>
+          <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="search" type="search" placeholder="Search jobs" aria-label="Search jobs"><kbd>/</kbd></label>
+          <span class="spacer"></span>
+          <label class="check"><input type="checkbox" id="dense"> Compact</label>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table id="jobs-table">
+              <thead><tr id="jobs-head"></tr></thead>
+              <tbody id="jobs"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="jobs-empty" hidden></div>
+          <div class="pager" id="pager"></div>
+        </div>
+      </section>
+
+      <!-- Prices -->
+      <section class="page" data-page="prices" aria-label="Price comparison">
+        <div class="card">
+          <div class="card-head"><h2>Hardware</h2><span class="spacer"></span><span class="sub" id="prices-fetched"></span></div>
+          <div class="card-body" style="padding-top:12px"><div class="hw-chips" id="hw-chips"><span class="skeleton">Reading offers from your providers…</span></div></div>
+          <div class="price-controls">
+            <div class="field">GPUs<div class="seg" id="gpu-count" role="group" aria-label="GPU count"></div></div>
+            <label class="field">Min vCPUs<input type="number" id="p-cpu" min="0" step="1" placeholder="any"></label>
+            <label class="field">Min memory (GB)<input type="number" id="p-mem" min="0" step="1" placeholder="any"></label>
+            <label class="field">Hours to run<input type="number" id="p-hours" min="0" step="1" value="10"></label>
+            <div class="field">Compare by<div class="seg" id="p-metric" role="group" aria-label="Compare by"></div></div>
+            <label class="check" style="height:32px"><input type="checkbox" id="p-all"> Include unavailable</label>
+          </div>
+        </div>
+        <div class="tiles" id="price-tiles"></div>
+        <div class="card">
+          <div class="card-head"><h2 id="price-chart-title">Price per GPU-hour</h2><span class="sub" id="price-chart-sub"></span><span class="spacer"></span><div class="legend" id="price-legend"></div></div>
+          <div class="card-body"><div class="chart" id="price-chart"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>All matching offers</h2></div>
+          <div class="card-body flush"><div class="table-wrap" id="price-table"></div></div>
+        </div>
+        <div class="card" id="missing-card" hidden>
+          <div class="card-head"><h2>Not compared</h2><span class="sub">not set up here</span></div>
+          <div class="card-body"><div class="missing" id="missing"></div></div>
+        </div>
+      </section>
+
+      <!-- Providers -->
+      <section class="page" data-page="providers" aria-label="Providers">
+        <div class="toolbar">
+          <div class="seg" id="prov-filter" role="group" aria-label="Filter providers"></div>
+          <span class="spacer"></span>
+          <span class="muted" style="font-size:12.5px">Offers are read only from providers in <code>auto_providers</code> (or the default).</span>
+        </div>
+        <div class="prov-grid" id="providers"><div class="card"><div class="empty skeleton">Loading…</div></div></div>
+      </section>
+
+      <!-- Volumes -->
+      <section class="page" data-page="volumes" aria-label="Volumes">
+        <div class="toolbar">
+          <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="vol-search" type="search" placeholder="Filter volumes" aria-label="Filter volumes"></label>
+          <span class="spacer"></span>
+          <span class="muted" id="vol-total" style="font-size:12.5px"></span>
+        </div>
+        <div class="card"><div class="table-wrap" id="volumes"><div class="empty skeleton">Loading…</div></div></div>
+      </section>
+
+      <!-- Settings -->
+      <section class="page" data-page="settings" aria-label="Settings">
+        <div class="grid cols-even">
+          <div class="card">
+            <div class="card-head"><h2>This machine</h2></div>
+            <div class="card-body"><dl class="facts" id="facts"></dl></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Maintenance</h2></div>
+            <div class="card-body" style="display:flex; flex-direction:column; gap:12px">
+              <div class="muted" style="font-size:13px">Release provider resources (job files, remote bundles, instances) held by finished jobs. Jobs stay in the history.</div>
+              <div class="toolbar">
+                <label class="field">Finished more than (days) ago<input type="number" id="cleanup-days" min="0" value="7"></label>
+                <button class="btn" id="cleanup" style="align-self:flex-end">Clean up</button>
+              </div>
+              <div class="muted" style="font-size:12.5px">Same as <code>ncpt cleanup --older-than 7</code>.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>From the command line</h2></div>
+          <div class="card-body"><div class="cli-list" id="cli-list"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Effective configuration</h2><span class="sub">credentials masked</span><span class="spacer"></span><button class="btn" id="copy-config">Copy</button></div>
+          <div class="card-body"><pre class="code" id="config"></pre></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
 
 <div class="scrim" id="scrim"></div>
-<aside class="drawer" id="drawer" aria-hidden="true" aria-label="Job details">
+<aside class="drawer" id="drawer" aria-hidden="true" aria-label="Job details" role="dialog">
   <div class="drawer-head">
     <div style="flex:1; min-width:0">
       <div class="title" id="d-title"></div>
       <div class="ids mono" id="d-ids"></div>
     </div>
-    <button class="btn danger" id="d-cancel">Cancel job</button>
-    <button class="icon-btn" id="d-close" aria-label="Close">
+    <button class="btn danger" id="d-cancel" hidden>Cancel job</button>
+    <button class="icon-btn" id="d-link" title="Copy link to this job" aria-label="Copy link">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+    </button>
+    <button class="icon-btn" id="d-close" aria-label="Close (Esc)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
   </div>
+  <div class="drawer-tabs" id="d-tabs" role="tablist"></div>
   <div class="drawer-body">
-    <dl class="facts" id="d-facts"></dl>
-    <div id="d-attempts-wrap">
-      <div class="section-head"><h2>Attempts</h2><span class="sub">a call moves to another offer after an infrastructure failure</span></div>
-      <div class="timeline" id="d-attempts"></div>
+    <div class="pane" data-pane="output">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="d-follow" checked> Follow</label>
+        <label class="check"><input type="checkbox" id="d-wrap" checked> Wrap lines</label>
+        <span class="spacer"></span>
+        <span class="faint" id="d-log-size" style="font-size:12px"></span>
+        <button class="btn" id="d-download">Download</button>
+      </div>
+      <pre class="logs wrap" id="d-logs">Loading…</pre>
     </div>
-    <div id="d-error-wrap" hidden>
-      <div class="section-head"><h2>Error</h2><span class="sub" id="d-error-sub"></span></div>
-      <pre class="logs" id="d-error"></pre>
-    </div>
-    <div>
-      <div class="section-head"><h2>Output</h2><span class="spacer"></span><label class="muted" style="font-size:12px"><input type="checkbox" id="d-follow" checked> Follow</label></div>
-      <pre class="logs" id="d-logs">Loading…</pre>
+    <div class="pane" data-pane="details"><dl class="facts" id="d-facts"></dl></div>
+    <div class="pane" data-pane="attempts"><div class="timeline" id="d-attempts"></div></div>
+    <div class="pane" data-pane="error">
+      <div class="muted" id="d-error-sub" style="font-size:13px"></div>
+      <pre class="logs wrap" id="d-error"></pre>
     </div>
   </div>
 </aside>
-<div class="toast" id="toast"></div>
+<dialog id="confirm"><h3 id="confirm-title"></h3><p id="confirm-text"></p><div class="actions"><button class="btn" value="cancel" id="confirm-no">Cancel</button><button class="btn primary" id="confirm-yes">OK</button></div></dialog>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 "use strict";
 (() => {
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const token = hashParams.get("token") || sessionStorage.getItem("nc-token") || "";
-  const linkedJob = hashParams.get("job");
-  if (token) { sessionStorage.setItem("nc-token", token); history.replaceState(null, "", location.pathname); }
+  // ---------------------------------------------------------------- Token + routing
+  // The server prints a URL like /#token=…; the token moves to sessionStorage and the hash becomes a route.
+  const initial = new URLSearchParams(location.hash.startsWith("#token=") || location.hash.includes("&token=") ? location.hash.slice(1) : "");
+  const token = initial.get("token") || sessionStorage.getItem("nc-token") || "";
+  if (initial.get("token")) {
+    sessionStorage.setItem("nc-token", initial.get("token"));
+    const job = initial.get("job"), page = initial.get("page");
+    history.replaceState(null, "", location.pathname + (job ? "#/jobs/" + encodeURIComponent(job) : "#/" + (page || "overview")));
+  }
 
+  // Optional children are written as `cond ? node : null`; drop them instead of rendering "null".
+  const nativeReplace = Element.prototype.replaceChildren;
+  Element.prototype.replaceChildren = function (...kids) {
+    return nativeReplace.apply(this, kids.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  };
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...children) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
+      if (v === undefined || v === null || v === false) continue;
       if (k === "class") node.className = v;
       else if (k === "text") node.textContent = v;
+      else if (k === "style") node.setAttribute("style", v);
       else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
-      else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? "" : v);
+      else node.setAttribute(k, v === true ? "" : v);
     }
-    for (const c of children) if (c !== null && c !== undefined) node.append(c.nodeType ? c : document.createTextNode(String(c)));
+    for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c.nodeType ? c : document.createTextNode(String(c)));
     return node;
   };
   const svgEl = (tag, attrs = {}) => {
@@ -392,47 +673,57 @@ pre.logs {
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     return node;
   };
+  const svgText = (attrs, text) => { const t = svgEl("text", attrs); t.textContent = text; return t; };
+  const icon = (markup, cls = "") => { const s = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: cls }); s.innerHTML = markup; return s; };  // static markup only
 
+  class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
   async function api(path, options = {}) {
-    const res = await fetch("/api/" + path, { ...options, headers: { "X-Neocompute-Token": token } });
+    let res;
+    try {
+      res = await fetch("/api/" + path, { ...options, headers: { "X-Neocompute-Token": token } });
+    } catch (e) {
+      throw new ApiError("the dashboard server is not answering (is `ncpt dashboard` still running?)", 0);
+    }
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || res.statusText);
+    if (!res.ok) throw new ApiError(body.error || res.statusText, res.status);
     return body;
   }
 
-  // Theme: OS preference unless the viewer picked one.
-  const root = document.documentElement;
-  const saved = localStorage.getItem("nc-theme");
-  const prefersDark = matchMedia("(prefers-color-scheme: dark)");
-  const applyTheme = () => root.setAttribute("data-theme", localStorage.getItem("nc-theme") || (prefersDark.matches ? "dark" : "light"));
-  applyTheme();
-  prefersDark.addEventListener("change", applyTheme);
-  $("theme").addEventListener("click", () => {
-    localStorage.setItem("nc-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
-    applyTheme();
-    if (state.summary) renderChart(state.summary.daily);
-  });
-  void saved;
-
-  // Formatting
-  const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "K" : n.toLocaleString();
-  const money = (n) => n == null ? "–" : n === 0 ? "$0" : n < 0.01 ? "<$0.01" : "$" + n.toFixed(n < 10 ? 2 : 0);
+  // ---------------------------------------------------------------- Formatting
+  const compact = (n) => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "K" : Math.round(n).toLocaleString();
+  const usd = (n, { exact = false } = {}) => {
+    if (n == null) return "–";
+    if (n === 0) return "$0";
+    if (n < 0.01) return exact ? "$" + n.toFixed(4) : "<$0.01";
+    if (n < 1 && exact) return "$" + n.toFixed(3);
+    if (n < 1000) return "$" + n.toFixed(2);
+    return "$" + Math.round(n).toLocaleString();
+  };
+  const rate = (n) => n == null ? "unknown" : n === 0 ? "free" : usd(n, { exact: true }) + "/h";
+  const hrs = (v) => v == null ? "–" : v >= 100 ? Math.round(v).toLocaleString() + " h" : v >= 10 ? v.toFixed(0) + " h" : v >= 1 ? v.toFixed(1) + " h" : v * 60 >= 1 ? Math.round(v * 60) + " min" : v > 0 ? "<1 min" : "0 h";
   const duration = (s) => {
     if (s == null) return "–";
-    s = Math.round(s);
+    s = Math.max(0, Math.round(s));
     if (s < 60) return s + "s";
     if (s < 3600) return Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
-    return Math.floor(s / 3600) + "h " + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + "m";
+    if (s < 86400) return Math.floor(s / 3600) + "h" + (s % 3600 >= 60 ? " " + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + "m" : "");
+    return Math.floor(s / 86400) + "d" + (s % 86400 >= 3600 ? " " + Math.floor(s % 86400 / 3600) + "h" : "");
   };
   const ago = (iso) => {
     if (!iso) return "–";
     const s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (s < 60) return "just now";
-    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 45) return "just now";
+    if (s < 3600) return Math.max(1, Math.round(s / 60)) + "m ago";
     if (s < 86400) return Math.floor(s / 3600) + "h ago";
-    return Math.floor(s / 86400) + "d ago";
+    if (s < 86400 * 30) return Math.floor(s / 86400) + "d ago";
+    return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   };
+  const fullTime = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }) : "–";
   const shortDay = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const longDay = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const pct = (v) => v == null ? "–" : (v * 100 >= 99.95 || v === 0 ? (v * 100).toFixed(0) : (v * 100).toFixed(1)) + "%";
+  const bytes = (b) => b < 1e3 ? b + " B" : b < 1e6 ? (b / 1e3).toFixed(1) + " KB" : b < 1e9 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e9).toFixed(2) + " GB";
 
   const ICONS = {
     succeeded: '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -440,17 +731,24 @@ pre.logs {
     cancelled: '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7.5 12h9" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
     running: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3" fill="none"/><path class="spin" d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>',
     pending: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" fill="none" stroke-dasharray="3 3.2"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8" fill="none" stroke="currentColor" stroke-width="2"/>',
   };
   ICONS.submitting = ICONS.pending;
+  const isActive = (j) => ["submitting", "pending", "running"].includes(j.state);
   function badge(job) {
-    const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
-    svg.innerHTML = ICONS[job.state] || ICONS.pending;  // static markup only
     const label = job.state === "failed" && job.failure && job.failure !== "application"
       ? el("span", {}, "failed ", el("span", { class: "why", text: "· " + job.failure }))
       : el("span", { text: job.state });
-    return el("span", { class: "badge " + job.state }, svg, label);
+    return el("span", { class: "badge " + job.state }, icon(ICONS[job.state] || ICONS.pending), label);
   }
-
+  const jobDuration = (j) => j.queued_seconds != null ? "queued " + duration(j.queued_seconds) : duration(j.duration_seconds);
+  const jobPrice = (j) => j.price_per_hour == null ? "unknown" : j.metered ? (j.price_per_hour ? usd(j.price_per_hour, { exact: true }) + "/h + usage" : "metered") : rate(j.price_per_hour);
+  function copyButton(text, label = text) {
+    return el("button", { class: "copy", title: "Copy " + text, onclick: (e) => { e.stopPropagation(); copy(text); } }, label, icon(ICONS.copy));
+  }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Could not copy"); }
+  }
   function toast(message) {
     const t = $("toast");
     t.textContent = message;
@@ -458,298 +756,607 @@ pre.logs {
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => t.classList.remove("show"), 2600);
   }
+  function confirmDialog(title, text, ok = "OK") {
+    const d = $("confirm");
+    $("confirm-title").textContent = title;
+    $("confirm-text").textContent = text;
+    $("confirm-yes").textContent = ok;
+    return new Promise((resolve) => {
+      const done = (v) => { d.close(); resolve(v); };
+      $("confirm-yes").onclick = () => done(true);
+      $("confirm-no").onclick = () => done(false);
+      d.oncancel = () => resolve(false);
+      d.showModal();
+    });
+  }
+  // Provider reasons quote commands in backticks: show those as code.
+  const withCode = (text) => String(text).split("`").map((part, i) => i % 2 ? el("code", { text: part }) : part);
+  const empty = (title, ...rest) => el("div", { class: "empty" }, el("div", { class: "big", text: title }), ...rest);
 
-  const state = { summary: null, jobs: [], filter: "all", provider: "", search: "", open: null, chartTable: false };
+  // ---------------------------------------------------------------- Theme
+  const root = document.documentElement;
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+  const applyTheme = () => root.setAttribute("data-theme", localStorage.getItem("nc-theme") || (prefersDark.matches ? "dark" : "light"));
+  applyTheme();
+  prefersDark.addEventListener("change", () => { applyTheme(); redrawCharts(); });
+  $("theme").addEventListener("click", () => {
+    localStorage.setItem("nc-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    applyTheme();
+    redrawCharts();
+  });
+  const css = (name) => getComputedStyle(root).getPropertyValue(name).trim();
 
-  // Header + KPIs
-  function renderSummary(s) {
-    const pills = $("pills");
-    pills.replaceChildren(
-      el("span", { class: "pill" }, "provider ", el("b", { text: s.default_provider })),
-      el("span", { class: "pill" }, "free only ", el("b", { text: s.free_only ? "on" : "off" })),
-      el("span", { class: "pill", title: s.storage || "state directory only" }, "storage ", el("b", { text: s.storage ? s.storage.split("://")[0] : "local" })),
+  // ---------------------------------------------------------------- State
+  const saved = JSON.parse(localStorage.getItem("nc-prefs") || "{}");
+  const state = {
+    page: "overview",
+    summary: null, usage: null, jobs: [], providers: null, volumes: null, config: null, prices: null,
+    range: saved.range || 14,
+    metric: saved.metric || "jobs",
+    filter: "all", provider: "", fn: "", search: "",
+    sort: { key: "created_at", dir: -1 }, pageNo: 0, pageSize: 50,
+    dense: Boolean(saved.dense),
+    open: null, tab: "output", detail: null, logs: "",
+    priceQuery: { gpu: saved.gpu || "", count: 0, cpu: "", memory: "", hours: 10, metric: "", all: false },
+    provFilter: "all",
+    lastUpdate: 0, online: true,
+  };
+  const savePrefs = () => localStorage.setItem("nc-prefs", JSON.stringify({ range: state.range, metric: state.metric, dense: state.dense, gpu: state.priceQuery.gpu }));
+
+  // ---------------------------------------------------------------- Navigation
+  const PAGES = [
+    ["overview", "Overview", '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'],
+    ["jobs", "Jobs", '<path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'],
+    ["prices", "Prices", '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'],
+    ["providers", "Providers", '<rect x="3" y="4" width="18" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="13" width="18" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 7.5h.01M7 16.5h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'],
+    ["volumes", "Volumes", '<ellipse cx="12" cy="6" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" fill="none" stroke="currentColor" stroke-width="2"/>'],
+    ["settings", "Settings", '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.6"/>'],
+  ];
+  $("nav").replaceChildren(...PAGES.map(([key, label, svg]) =>
+    el("a", { href: "#/" + key, "data-nav": key }, icon(svg), label, key === "jobs" ? el("span", { class: "count", id: "nav-running", title: "running or pending" }) : null)));
+  $("menu").addEventListener("click", () => $("side").classList.toggle("open"));
+
+  function parseRoute() {
+    const raw = location.hash.replace(/^#\/?/, "");
+    const [path, qs] = raw.split("?");
+    const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+    return { page: PAGES.some(([k]) => k === parts[0]) ? parts[0] : "overview", rest: parts.slice(1), query: new URLSearchParams(qs || "") };
+  }
+  function route() {
+    const { page, rest, query } = parseRoute();
+    const changed = page !== state.page;
+    state.page = page;
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.dataset.page === page));
+    document.querySelectorAll("[data-nav]").forEach((a) => {
+      if (a.dataset.nav === page) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+    const meta = PAGES.find(([k]) => k === page);
+    $("page-title").textContent = meta[1];
+    document.title = meta[1] + " · NeoCompute";
+    $("side").classList.remove("open");
+    if (page === "jobs" && rest[0]) openJob(rest[0], false);
+    else if (state.open) closeJob(false);
+    if (page === "prices") {
+      for (const k of ["gpu", "count", "cpu", "memory", "hours", "metric"]) if (query.has(k)) state.priceQuery[k] = k === "count" ? Number(query.get(k)) || 0 : query.get(k);
+      if (query.has("all")) state.priceQuery.all = query.get("all") === "1";
+      syncPriceInputs();
+    }
+    if (changed) { window.scrollTo(0, 0); loadPage(true); }
+  }
+  window.addEventListener("hashchange", route);
+
+  // ---------------------------------------------------------------- Connection + freshness
+  function setOnline(ok, message) {
+    state.online = ok;
+    $("conn").classList.toggle("down", !ok);
+    $("conn").lastChild.textContent = ok ? "connected" : "disconnected";
+    $("banner").classList.toggle("show", !ok);
+    if (!ok) $("banner-text").textContent = message;
+  }
+  function handleError(e) {
+    if (e.status === 401) setOnline(false, "This page needs the link printed by `ncpt dashboard`: it carries an access token. Open that link again.");
+    else if (e.status === 0 || e.status === undefined) setOnline(false, "Lost contact with the dashboard server: " + e.message);
+    else toast(e.message);
+  }
+  function markUpdated() { state.lastUpdate = Date.now(); tickUpdated(); }
+  function tickUpdated() {
+    if (!state.lastUpdate) return;
+    const s = Math.round((Date.now() - state.lastUpdate) / 1000);
+    $("updated").textContent = s < 5 ? "Updated just now" : "Updated " + (s < 60 ? s + "s" : Math.floor(s / 60) + "m") + " ago";
+  }
+  setInterval(tickUpdated, 1000);
+  $("banner-retry").addEventListener("click", () => loadPage(true));
+
+  // ---------------------------------------------------------------- Charts: shared
+  const tipFor = (wrap) => wrap.querySelector(".tooltip") || wrap.appendChild(el("div", { class: "tooltip", role: "tooltip" }));
+  function placeTip(wrap, tip, x, y) {
+    const w = wrap.clientWidth, tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = x + 14, top = y - th - 10;
+    if (left + tw > w) left = x - tw - 14;
+    if (top < 0) top = y + 14;
+    tip.style.transform = `translate(${Math.max(0, left)}px, ${top}px)`;
+  }
+  function niceScale(max, ticks = 4) {
+    if (!(max > 0)) return { max: ticks, step: 1 };
+    const raw = max / ticks;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+    return { max: step * ticks, step };
+  }
+  const tickLabel = (v, unit) => unit === "usd" ? (v === 0 ? "$0" : v < 1 ? "$" + v.toFixed(2) : v < 10 ? "$" + (Number.isInteger(v) ? v : v.toFixed(1)) : "$" + compact(v)) : unit === "h" ? (Number.isInteger(v) ? v : v.toFixed(1)) + "h" : (Number.isInteger(v) ? compact(v) : v.toFixed(1));
+  function roundedTop(x, y0, w, h, r) {
+    r = Math.min(r, h, w / 2);
+    if (h <= 0) return "";
+    return `M${x},${y0 + h} L${x},${y0 + r} Q${x},${y0} ${x + r},${y0} L${x + w - r},${y0} Q${x + w},${y0} ${x + w},${y0 + r} L${x + w},${y0 + h} Z`;
+  }
+  function roundedEnd(x, y, w, h, r) {
+    r = Math.min(r, w, h / 2);
+    if (w <= 0) return "";
+    return `M${x},${y} L${x + w - r},${y} Q${x + w},${y} ${x + w},${y + r} L${x + w},${y + h - r} Q${x + w},${y + h} ${x + w - r},${y + h} L${x},${y + h} Z`;
+  }
+  function redrawCharts() {
+    if (state.summary && state.page === "overview") renderActivity();
+    if (state.prices && state.page === "prices") renderPriceChart();
+  }
+  let resizeTimer;
+  new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawCharts, 80); }).observe(document.querySelector(".content"));
+
+  // ---------------------------------------------------------------- Overview
+  const RANGES = [[7, "7 days"], [14, "14 days"], [30, "30 days"], [90, "90 days"]];
+  function renderRange() {
+    $("range").replaceChildren(...RANGES.map(([d, label]) => el("button", { class: state.range === d ? "on" : "", "aria-pressed": String(state.range === d), onclick: () => {
+      state.range = d; savePrefs(); renderRange(); $("tiles").classList.add("loading"); loadOverview(false);
+    } }, label)));
+  }
+  function tile(label, value, note, title) {
+    return el("div", { class: "card tile", title }, el("div", { class: "label", text: label }), el("div", { class: "value" }, value), el("div", { class: "note" }, note || ""));
+  }
+  function renderTiles() {
+    const s = state.summary, w = s.window, u = state.usage;
+    const paid = u ? u.totals.paid_usd : null;
+    const quotaRows = u ? u.providers.flatMap((p) => p.quotas.filter((q) => !creditsCover(p, q))) : [];
+    const lowest = quotaRows.filter((q) => q.limit > 0).sort((a, b) => a.remaining / a.limit - b.remaining / b.limit)[0];
+    $("tiles").replaceChildren(
+      tile("Jobs", compact(w.jobs), w.jobs ? [el("b", { text: compact(w.active) }), " active · ", el("b", { text: compact(w.cancelled) }), " cancelled"] : "none in this range"),
+      tile("Success rate", pct(w.success_rate), w.succeeded + w.failed ? [el("b", { text: compact(w.failed) }), ` failed of ${compact(w.succeeded + w.failed)} finished`] : "nothing finished yet",
+        "succeeded ÷ (succeeded + failed); cancelled jobs don't count"),
+      tile("Compute", [hrs(w.gpu_hours).replace(" h", ""), el("small", { text: w.gpu_hours >= 1 || w.gpu_hours === 0 ? "GPU h" : "" })], [el("b", { text: hrs(w.hours) }), " total runtime"]),
+      tile("Spend at list price", usd(w.list_usd), paid == null ? "before free allowances" : [el("b", { text: usd(paid) }), " actually paid"],
+        w.unknown_cost_jobs ? `${w.unknown_cost_jobs} job(s) with unknown prices aren't counted` : undefined),
+      tile("Running now", compact(s.running), s.running ? "pending or running" : "idle"),
+      lowest ? tile("Tightest allowance", pct(lowest.remaining / lowest.limit), [el("b", { text: lowest.provider }), " " + quotaLabel(lowest) + " left"]) : null,
     );
-    const total = Object.values(s.by_state).reduce((a, b) => a + b, 0);
-    $("k-jobs").textContent = compact(total);
-    const providers = Object.keys(s.by_provider).length;
-    $("k-jobs-note").textContent = total ? `on ${providers} provider${providers === 1 ? "" : "s"}` : "none yet";
-    $("k-running").textContent = compact(s.running);
-    $("k-running-note").textContent = s.running ? "pending or running" : "idle";
-    const done = (s.by_state.succeeded || 0) + (s.by_state.failed || 0);
-    $("k-success").textContent = done ? Math.round(100 * (s.by_state.succeeded || 0) / done) + "%" : "–";
-    $("k-success-note").textContent = done ? `${s.by_state.failed || 0} failed of ${done} finished` : "no finished jobs";
-    $("k-spend").textContent = money(s.list_price_usd_30d);
+    $("tiles").classList.remove("loading");
+    $("range-note").textContent = `since ${shortDay(s.daily[0].date)}`;
+    $("nav-running").textContent = s.running ? String(s.running) : "";
+    $("version").textContent = "v" + s.version;
   }
 
-  // Stacked columns: jobs per day by outcome
-  const SERIES = [
+  const OUTCOMES = [
     { key: "succeeded", label: "Succeeded", color: "--series-1" },
     { key: "failed", label: "Failed", color: "--series-2" },
-    { key: "other", label: "Cancelled or running", color: "--series-3" },
+    { key: "other", label: "Other", color: "--series-3" },
   ];
-  const css = (name) => getComputedStyle(root).getPropertyValue(name).trim();
-  $("legend").replaceChildren(...SERIES.map((s) => el("span", {}, el("i", { style: `background: var(${s.color})` }), s.label)));
-
-  function niceMax(v) {
-    if (v <= 4) return 4;
-    const step = Math.pow(10, Math.floor(Math.log10(v)));
-    for (const m of [1, 2, 2.5, 5, 10]) if (m * step * 4 >= v) return m * step * 4;
-    return v;
+  const METRICS = [["jobs", "Jobs"], ["gpu_hours", "GPU hours"], ["hours", "Hours"], ["cost_usd", "Spend"]];
+  function renderActivityControls() {
+    $("activity-metric").replaceChildren(...METRICS.map(([k, label]) => el("button", { class: state.metric === k ? "on" : "", "aria-pressed": String(state.metric === k), onclick: () => {
+      state.metric = k; savePrefs(); renderActivityControls(); renderActivity();
+    } }, label)));
+    $("activity-legend").replaceChildren(...(state.metric === "jobs" ? OUTCOMES.map((s) => el("span", {}, el("i", { style: `background: var(${s.color})` }), s.label)) : []));
+    $("activity-title").textContent = { jobs: "Jobs per day", gpu_hours: "GPU hours per day", hours: "Hours per day", cost_usd: "Spend per day (list price)" }[state.metric];
   }
-
-  function renderChart(daily) {
-    const wrap = $("chart");
-    const width = Math.max(wrap.clientWidth, 320), height = 220;
-    const pad = { l: 30, r: 4, t: 10, b: 26 };
-    const max = niceMax(Math.max(1, ...daily.map((d) => d.succeeded + d.failed + d.other)));
+  function renderActivity() {
+    const daily = state.summary.daily;
+    const wrap = $("activity");
+    const width = Math.max(wrap.clientWidth, 300), height = 240;
+    const metric = state.metric;
+    const unit = metric === "cost_usd" ? "usd" : metric === "jobs" ? "" : "h";
+    const totalOf = (d) => metric === "jobs" ? d.succeeded + d.failed + d.other : d[metric];
+    const peak = Math.max(0, ...daily.map(totalOf));
+    const scale = niceScale(metric === "jobs" ? Math.max(4, peak) : peak || 1);
+    const pad = { l: 42, r: 4, t: 8, b: 24 };
     const innerW = width - pad.l - pad.r, innerH = height - pad.t - pad.b;
     const band = innerW / daily.length;
-    const barW = Math.min(24, band * 0.62);
-    const y = (v) => pad.t + innerH - (v / max) * innerH;
-    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Jobs per day for the last 14 days, by outcome" });
-    for (let i = 0; i <= 4; i++) {
-      const v = (max / 4) * i, yy = y(v);
-      svg.append(svgEl("line", { x1: pad.l, x2: width - pad.r, y1: yy, y2: yy, stroke: css(i === 0 ? "--axis" : "--grid"), "stroke-width": 1 }));
-      const t = svgEl("text", { x: pad.l - 8, y: yy + 3.5, "text-anchor": "end", class: "axis-text" });
-      t.textContent = Number.isInteger(v) ? v : v.toFixed(1);
-      svg.append(t);
+    const barW = Math.max(2, Math.min(28, band - Math.max(2, band * 0.32)));
+    const y = (v) => pad.t + innerH - (v / scale.max) * innerH;
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": `${$("activity-title").textContent}, last ${daily.length} days` });
+    for (let v = 0; v <= scale.max + 1e-9; v += scale.step) {
+      const yy = y(v);
+      svg.append(svgEl("line", { x1: pad.l, x2: width - pad.r, y1: yy, y2: yy, stroke: css(v === 0 ? "--axis" : "--grid"), "stroke-width": 1 }));
+      svg.append(svgText({ x: pad.l - 8, y: yy + 3.5, "text-anchor": "end", class: "axis-text" }, tickLabel(v, unit)));
     }
-    const tip = el("div", { class: "tooltip", role: "tooltip" });
+    const labelEvery = Math.ceil(daily.length / Math.max(2, Math.floor(innerW / 64)));
+    const tip = tipFor(wrap);
+    const cols = [];
     daily.forEach((d, i) => {
       const cx = pad.l + band * i + band / 2;
       const g = svgEl("g", { class: "col" });
-      let base = 0;
-      const segs = SERIES.filter((s) => d[s.key] > 0);
-      segs.forEach((s, j) => {
-        const v = d[s.key];
-        const top = y(base + v), bottom = y(base);
-        const gap = j > 0 ? 2 : 0;  // 2px surface gap between stacked segments
-        const h = Math.max(0, bottom - top - gap);
-        const isTop = j === segs.length - 1;
-        const r = isTop ? Math.min(4, h / 2, barW / 2) : 0;
-        const x0 = cx - barW / 2, y0 = top, y1 = top + h;
-        const path = `M${x0},${y1} L${x0},${y0 + r} Q${x0},${y0} ${x0 + r},${y0} L${x0 + barW - r},${y0} Q${x0 + barW},${y0} ${x0 + barW},${y0 + r} L${x0 + barW},${y1} Z`;
-        g.append(svgEl("path", { d: path, fill: css(s.color), class: "bar" }));
-        base += v;
-      });
-      if (i % 2 === (daily.length - 1) % 2) {
-        const t = svgEl("text", { x: cx, y: height - 8, "text-anchor": "middle", class: "axis-text" });
-        t.textContent = shortDay(d.date);
-        svg.append(t);
+      if (metric === "jobs") {
+        let base = 0;
+        const segs = OUTCOMES.filter((s) => d[s.key] > 0);
+        segs.forEach((s, j) => {
+          const v = d[s.key];
+          const top = y(base + v), bottom = y(base) - (j > 0 ? 2 : 0);
+          const h = Math.max(0, bottom - top);
+          const path = j === segs.length - 1 ? roundedTop(cx - barW / 2, top, barW, h, 4) : `M${cx - barW / 2},${top} h${barW} v${h} h${-barW} Z`;
+          if (path) g.append(svgEl("path", { d: path, fill: css(s.color), class: "mark" }));
+          base += v;
+        });
+      } else if (d[metric] > 0) {
+        const top = y(d[metric]);
+        g.append(svgEl("path", { d: roundedTop(cx - barW / 2, top, barW, Math.max(1, y(0) - top), 4), fill: css("--series-1"), class: "mark" }));
       }
-      const total = d.succeeded + d.failed + d.other;
-      const hit = svgEl("rect", { x: pad.l + band * i, y: pad.t, width: band, height: innerH, fill: "transparent", tabindex: 0, class: "hit", "aria-label": `${shortDay(d.date)}: ${total} jobs` });
-      const show = () => {
-        g.classList.add("hover");
-        tip.replaceChildren(
-          el("div", { class: "t-title", text: `${new Date(d.date + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} · ${total} job${total === 1 ? "" : "s"}` }),
-          ...SERIES.map((s) => el("div", { class: "row" }, el("i", { class: "key", style: `background: var(${s.color})` }), el("b", { text: d[s.key] }), el("span", { text: s.label }))),
-        );
-        const left = Math.min(Math.max(cx - 70, 0), width - 160);
-        tip.style.left = left + "px";
-        tip.style.top = Math.max(0, y(total) - 100) + "px";
-        tip.classList.add("show");
-      };
-      const hide = () => { g.classList.remove("hover"); tip.classList.remove("show"); };
-      hit.addEventListener("pointerenter", show);
-      hit.addEventListener("pointerleave", hide);
-      hit.addEventListener("focus", show);
-      hit.addEventListener("blur", hide);
-      svg.append(g, hit);
+      if ((daily.length - 1 - i) % labelEvery === 0) svg.append(svgText({ x: cx, y: height - 6, "text-anchor": "middle", class: "axis-text" }, shortDay(d.date)));
+      svg.append(g);
+      cols.push({ g, cx, d });
     });
+    const hit = svgEl("rect", { x: pad.l, y: pad.t, width: innerW, height: innerH, fill: "transparent", tabindex: 0, "aria-label": "Hover or use arrow keys for daily values" });
+    let current = -1;
+    const show = (i, px, py) => {
+      if (i < 0 || i >= cols.length) return;
+      if (current !== i) { cols.forEach((c, j) => c.g.classList.toggle("hovered", j === i)); current = i; }
+      const { d, cx } = cols[i];
+      const total = d.succeeded + d.failed + d.other;
+      tip.replaceChildren(
+        el("div", { class: "t-title", text: longDay(d.date) }),
+        ...(metric === "jobs"
+          ? OUTCOMES.map((s) => el("div", { class: "t-row" }, el("i", { class: "key", style: `background: var(${s.color})` }), el("b", { text: d[s.key] }), el("span", { text: s.label })))
+          : [el("div", { class: "t-row" }, el("i", { class: "key", style: "background: var(--series-1)" }), el("b", { text: metric === "cost_usd" ? usd(d.cost_usd, { exact: true }) : hrs(d[metric]) }), el("span", { text: METRICS.find(([k]) => k === metric)[1] }))]),
+        el("div", { class: "t-note", text: `${plural(total, "job")} · ${hrs(d.gpu_hours)} GPU · ${usd(d.cost_usd)}` }),
+      );
+      tip.classList.add("show");
+      placeTip(wrap, tip, px ?? cx, py ?? y(totalOf(d)));
+    };
+    const hide = () => { cols.forEach((c) => c.g.classList.remove("hovered")); tip.classList.remove("show"); current = -1; };
+    hit.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect();
+      const x = (e.clientX - r.left) * (width / r.width);
+      show(Math.floor((x - pad.l) / band), x, (e.clientY - r.top) * (height / r.height));
+    });
+    hit.addEventListener("pointerleave", hide);
+    hit.addEventListener("blur", hide);
+    hit.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        show(Math.min(cols.length - 1, Math.max(0, (current < 0 ? cols.length - 1 : current) + (e.key === "ArrowRight" ? 1 : -1))));
+      }
+    });
+    svg.append(hit);
     wrap.replaceChildren(svg, tip);
-
-    const rows = daily.slice().reverse().map((d) => el("tr", {}, el("td", { text: shortDay(d.date) }), ...SERIES.map((s) => el("td", { class: "num", text: d[s.key] }))));
-    $("chart-table").replaceChildren(el("table", {},
-      el("thead", {}, el("tr", {}, el("th", { text: "Day" }), ...SERIES.map((s) => el("th", { class: "num", text: s.label })))),
-      el("tbody", {}, ...rows)));
+    if (!peak) {
+      wrap.append(el("div", { class: "empty", style: "position:absolute; inset:0; display:grid; place-items:center; pointer-events:none" },
+        el("div", {}, el("div", { class: "big", text: "Nothing in this range" }), "Call ", el("code", { text: "fn.remote()" }), " or ", el("code", { text: "fn.spawn()" }), " and jobs show up here.")));
+    }
   }
-  $("chart-table-toggle").addEventListener("click", () => {
-    state.chartTable = !state.chartTable;
-    $("chart").hidden = state.chartTable;
-    $("chart-table").hidden = !state.chartTable;
-    $("chart-table-toggle").textContent = state.chartTable ? "Chart" : "Table";
-  });
 
-  // Quotas
-  function renderQuotas(quotas) {
-    const box = $("quotas");
-    if (!quotas.length) {
-      box.replaceChildren(el("div", { class: "empty" }, "No free allowances tracked. Kaggle, Modal and others appear here once set up; see ", el("code", { text: "ncpt providers" }), "."));
+  const quotaWhen = (q) => q.expires_at ? "expires " + new Date(q.expires_at).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
+    : q.resets_at ? "resets " + new Date(q.resets_at).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
+    : q.period === "rolling_7d" ? "rolling 7 days" : "doesn't reset";
+  const quotaFmt = (q, v) => q.unit === "gpu_hours" ? v.toFixed(1) + " h" : usd(v);
+  const quotaLabel = (q) => q.name.replace(new RegExp("^" + q.provider + "_"), "").replace(/_/g, " ");
+  function quotaMeter(q, { showProvider = false } = {}) {
+    const usedPct = q.limit ? Math.min(100, (100 * q.used) / q.limit) : 100;
+    const heldPct = q.limit ? Math.min(100 - usedPct, (100 * q.reserved) / q.limit) : 0;
+    const level = usedPct + heldPct >= 90 ? "crit" : usedPct + heldPct >= 75 ? "warn" : "";
+    const detail = `${quotaFmt(q, q.used)} used${q.source === "provider" ? " (reported by " + q.provider + ")" : " by neocompute jobs"}` +
+      (q.reserved ? `, ${quotaFmt(q, q.reserved)} held by running jobs` : "");
+    return el("div", { class: "meter-row", title: detail },
+      el("div", { class: "top-line" },
+        el("div", { class: "name" }, showProvider ? [el("b", { text: q.provider }), " "] : null, el("span", { text: quotaLabel(q) })),
+        el("div", { class: "fig" }, el("b", { text: quotaFmt(q, q.remaining) }), " left of " + quotaFmt(q, q.limit))),
+      el("div", { class: "meter " + level, role: "meter", "aria-valuemin": 0, "aria-valuemax": q.limit, "aria-valuenow": q.used + q.reserved, "aria-label": `${q.provider} ${quotaLabel(q)}` },
+        el("div", { class: "used", style: `width: ${usedPct}%` }),
+        heldPct > 0 ? el("div", { class: "held", style: `width: ${heldPct}%` }) : null),
+      el("div", { class: "foot" }, el("span", { text: quotaWhen(q) }), el("span", { text: q.reserved ? quotaFmt(q, q.reserved) + " held" : q.source === "provider" ? "from " + q.provider : "tracked locally" })));
+  }
+  // Credits still cover the whole bill: the provider doesn't report what's left, so show what they covered.
+  function creditLine(p, q) {
+    const b = p.billing;
+    return el("div", { class: "meter-row", title: `${usd(b.used_usd)} used this period, $0 billed. free_only counts ${usd(q.limit)} of credit; set monthly_credits_usd to your full credit to use the rest.` },
+      el("div", { class: "top-line" }, el("div", { class: "name" }, el("b", { text: p.provider }), " ", el("span", { text: "covered by credits" })),
+        el("div", { class: "fig" }, el("b", { text: usd(b.credits_usd) }), " this month")),
+      el("div", { class: "meter full" }, el("div", { class: "used", style: "width: 100%" })),
+      el("div", { class: "foot" }, el("span", { text: quotaWhen(q) }), el("span", { text: "$0 billed" })));
+  }
+  function creditsCover(p, q) {
+    const b = p.billing;
+    return Boolean(b && b.billed_usd <= 0.005 && b.credits_usd > 0 && q.unit === "usd" && q.source === "provider" && q.used > q.limit);
+  }
+  function providerMeters(p, showProvider) {
+    return p.quotas.map((q) => creditsCover(p, q) ? creditLine(p, q) : quotaMeter(q, { showProvider }));
+  }
+  function renderAllowances() {
+    const u = state.usage;
+    const box = $("allowances");
+    const withQuotas = u.providers.filter((p) => p.quotas.length || p.quota_error);
+    if (!withQuotas.length) {
+      box.replaceChildren(empty("No free allowances set up", "Kaggle GPU hours, Modal credit and others show here once you ", el("code", { text: "ncpt login" }), "."));
       return;
     }
-    box.replaceChildren(...quotas.map((q) => {
-      const hours = q.unit === "gpu_hours";
-      const fmt = (v) => hours ? v.toFixed(1) + " h" : "$" + v.toFixed(2);
-      const usedPct = q.limit ? Math.min(100, (100 * q.used) / q.limit) : 100;
-      const heldPct = q.limit ? Math.min(100 - usedPct, (100 * q.reserved) / q.limit) : 0;
-      const level = usedPct + heldPct >= 90 ? "crit" : usedPct + heldPct >= 75 ? "warn" : "";
-      const meter = el("div", { class: "meter " + level, role: "meter", "aria-valuemin": 0, "aria-valuemax": q.limit, "aria-valuenow": q.used + q.reserved, "aria-label": `${q.provider} ${q.name}` },
-        el("div", { class: "used", style: `width: ${usedPct}%` }),
-        heldPct > 0 ? el("div", { class: "held", style: `width: ${heldPct}%` }) : null);
-      const resets = q.resets_at ? "resets " + new Date(q.resets_at).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) + " UTC" : "no reset";
-      return el("div", { class: "meter-row" },
-        el("div", { class: "top" },
-          el("div", { class: "name" }, el("b", { text: q.provider }), " ", el("span", { text: q.name.replace(new RegExp("^" + q.provider + "_"), "").replace(/_/g, " ") })),
-          el("div", { class: "fig" }, el("b", { text: fmt(q.remaining) }), " left of " + fmt(q.limit))),
-        meter,
-        el("div", { class: "foot" },
-          el("span", { text: `${fmt(q.used)} used${q.reserved ? " · " + fmt(q.reserved) + " held" : ""}` }),
-          el("span", { text: `${resets} · ${q.source === "provider" ? "live" : "tracked locally"}` })));
-    }));
+    box.replaceChildren(...withQuotas.flatMap((p) => [
+      ...providerMeters(p, true),
+      p.quota_error ? el("div", { class: "faint", style: "font-size:12px", text: `${p.provider}: couldn't read allowance (${p.quota_error})` }) : null,
+    ]).filter(Boolean));
+  }
+  function renderUsageTable() {
+    const u = state.usage;
+    $("usage-sub").textContent = `last ${u.days} days`;
+    const rows = u.providers.filter((p) => p.jobs || p.connected);
+    if (!rows.length) {
+      $("usage-table").replaceChildren(empty("No providers connected", "Run ", el("code", { text: "ncpt login" }), " to set one up."));
+      return;
+    }
+    const maxCost = Math.max(...rows.map((p) => p.list_usd), 0);
+    $("usage-table").replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, ...["Provider", "Jobs", "Failed", "Hours", "GPU h", "List cost", "Paid"].map((h, i) => el("th", { class: i ? "num" : "", text: h })))),
+      el("tbody", {}, ...rows.map((p) => el("tr", { class: "clickable", onclick: () => { state.provider = p.provider; state.filter = "all"; location.hash = "#/jobs"; } },
+        el("td", {}, el("span", { style: "display:inline-flex; gap:8px; align-items:center" }, el("span", { class: "dot " + (p.connected ? "good" : ""), title: p.connected ? "ready" : p.reason || "not set up" }), el("b", { style: "font-weight:560", text: p.provider })),
+          p.running ? el("span", { class: "tag info", style: "margin-left:8px", text: p.running + " running" }) : null),
+        el("td", { class: "num", text: compact(p.jobs) }),
+        el("td", { class: "num" + (p.failed ? "" : " faint"), text: compact(p.failed) }),
+        el("td", { class: "num", text: hrs(p.hours) }),
+        el("td", { class: "num", text: p.gpu_hours ? hrs(p.gpu_hours) : "–" }),
+        el("td", { class: "num", title: p.unknown_cost_jobs ? `${p.unknown_cost_jobs} job(s) with unknown price not counted` : null },
+          el("span", { style: "display:inline-flex; align-items:center; gap:8px; justify-content:flex-end" },
+            maxCost > 0 ? el("span", { style: `display:inline-block; height:6px; border-radius:3px; background: var(--series-1); width:${Math.max(p.list_usd ? 2 : 0, 48 * p.list_usd / maxCost)}px` }) : null,
+            p.jobs && p.list_usd === 0 && !p.unknown_cost_jobs ? "free" : usd(p.list_usd) + (p.unknown_cost_jobs ? "+" : ""))),
+        el("td", { class: "num" + (p.paid_usd > 0.005 ? "" : " faint"), text: usd(p.paid_usd) }),
+      ))),
+      rows.length > 1 ? el("tfoot", {}, el("tr", {},
+        el("td", {}, el("b", { text: "Total" })), el("td", { class: "num", text: compact(u.totals.jobs) }), el("td", { class: "num", text: compact(u.totals.failed) }),
+        el("td", { class: "num", text: hrs(u.totals.hours) }), el("td", { class: "num", text: hrs(u.totals.gpu_hours) }),
+        el("td", { class: "num", text: usd(u.totals.list_usd) }), el("td", { class: "num", text: usd(u.totals.paid_usd) }))) : null));
+  }
+  function renderAttention() {
+    const active = state.jobs.filter(isActive);
+    const day = Date.now() - 86400000 * Math.max(1, Math.min(state.range, 7));
+    const failed = state.jobs.filter((j) => j.state === "failed" && new Date(j.created_at).getTime() >= day).slice(0, 8);
+    const items = [...active.slice(0, 8), ...failed];
+    if (!items.length) {
+      $("attention").replaceChildren(empty("All clear", "No running jobs and no recent failures."));
+      return;
+    }
+    $("attention").replaceChildren(...items.map((j) => el("div", { class: "list-item", tabindex: 0, onclick: () => goJob(j.job_id), onkeydown: (e) => { if (e.key === "Enter") goJob(j.job_id); } },
+      el("span", { class: "badge " + j.state, title: j.state }, icon(ICONS[j.state] || ICONS.pending)),
+      el("div", { style: "min-width:0" }, el("div", { class: "t1", text: j.function || j.job_id }),
+        el("div", { class: "t2", text: isActive(j) ? `${j.state} on ${j.provider}${j.offer ? "/" + j.offer : ""}` : (j.message || j.failure || "failed") })),
+      el("div", { class: "r" }, el("div", { text: isActive(j) ? jobDuration(j) : ago(j.created_at) }), j.cost_usd ? el("div", { class: "faint", text: usd(j.cost_usd) }) : null))));
   }
 
-  // Jobs table
-  const FILTERS = [["all", "All"], ["active", "Active"], ["succeeded", "Succeeded"], ["failed", "Failed"], ["cancelled", "Cancelled"]];
-  const isActive = (j) => ["submitting", "pending", "running"].includes(j.state);
-  function renderFilters() {
-    const counts = { all: state.jobs.length, active: state.jobs.filter(isActive).length };
-    for (const s of ["succeeded", "failed", "cancelled"]) counts[s] = state.jobs.filter((j) => j.state === s).length;
-    $("state-filter").replaceChildren(...FILTERS.map(([key, label]) =>
-      el("button", { class: state.filter === key ? "on" : "", "aria-pressed": state.filter === key, onclick: () => { state.filter = key; renderJobs(); } },
-        label, el("span", { class: "n", text: counts[key] }))));
-    const providers = [...new Set(state.jobs.map((j) => j.provider))].sort();
-    const select = $("provider-filter");
-    const current = select.value;
-    select.replaceChildren(el("option", { value: "", text: "All providers" }), ...providers.map((p) => el("option", { value: p, text: p })));
-    select.value = providers.includes(current) ? current : "";
+  async function loadOverview(force) {
+    try {
+      const [summary, jobs] = await Promise.all([api("summary?days=" + state.range), api("jobs?limit=1000")]);
+      state.summary = summary; state.jobs = jobs;
+      setOnline(true);
+      renderTiles(); renderActivity(); renderAttention();
+      markUpdated();
+    } catch (e) { handleError(e); }
+    try {
+      state.usage = await api(`usage?days=${state.range}` + (force ? "&refresh=1" : ""));
+      renderUsageTable(); renderAllowances();
+      if (state.summary) renderTiles();
+    } catch (e) {
+      $("usage-table").replaceChildren(empty("Couldn't load usage", e.message));
+    }
   }
-  function renderJobs() {
-    renderFilters();
-    const q = state.search.toLowerCase();
+
+  // ---------------------------------------------------------------- Jobs
+  const FILTERS = [["all", "All"], ["active", "Active"], ["succeeded", "Succeeded"], ["failed", "Failed"], ["cancelled", "Cancelled"]];
+  const COLUMNS = [
+    { key: "function", label: "Function", get: (j) => (j.function || "").toLowerCase() },
+    { key: "state", label: "State", get: (j) => j.state },
+    { key: "provider", label: "Where", get: (j) => j.provider + "/" + (j.offer || "") },
+    { key: "duration_seconds", label: "Duration", num: true, get: (j) => j.duration_seconds ?? -1 },
+    { key: "cost_usd", label: "Cost", num: true, get: (j) => j.cost_usd ?? -1 },
+    { key: "price_per_hour", label: "Rate", num: true, get: (j) => j.price_per_hour ?? -1 },
+    { key: "created_at", label: "Started", num: true, get: (j) => j.created_at },
+    { key: "job_id", label: "Job", get: (j) => j.job_id },
+  ];
+  function filteredJobs() {
+    const q = state.search.trim().toLowerCase();
     const rows = state.jobs.filter((j) =>
       (state.filter === "all" || (state.filter === "active" ? isActive(j) : j.state === state.filter)) &&
       (!state.provider || j.provider === state.provider) &&
-      (!q || (j.function || "").toLowerCase().includes(q) || j.job_id.includes(q) || j.call_id.includes(q)));
-    $("jobs").replaceChildren(...rows.map((j) => el("tr", { tabindex: 0, onclick: () => openJob(j.job_id), onkeydown: (e) => { if (e.key === "Enter") openJob(j.job_id); } },
-      el("td", {}, el("span", { class: "fn", text: j.function || "–" }), j.attempt > 1 ? el("span", { class: "attempt", title: "failover attempt", text: "attempt " + j.attempt }) : null),
-      el("td", {}, badge(j)),
-      el("td", { class: "where" }, el("b", { text: j.provider }), j.offer ? " / " + j.offer : "", j.gpu ? " · " + j.gpu : ""),
-      el("td", { class: "num", text: duration(j.duration_seconds) }),
-      el("td", { class: "num muted", title: j.metered ? "plus per-CPU and per-GB rates" : null, text: j.price_per_hour == null ? "?" : j.metered ? (j.price_per_hour ? "$" + j.price_per_hour.toFixed(2) + "+" : "metered") : j.price_per_hour === 0 ? "free" : "$" + j.price_per_hour.toFixed(2) }),
-      el("td", { class: "num muted", title: j.created_at, text: ago(j.created_at) }),
-      el("td", { class: "mono muted", text: j.job_id.replace("job-", "").slice(0, 8) }))));
-    const empty = $("jobs-empty");
-    empty.hidden = rows.length > 0;
-    if (!state.jobs.length) {
-      empty.replaceChildren("No jobs yet. Call ", el("code", { text: "fn.remote()" }), " or ", el("code", { text: "fn.spawn()" }), " and they show up here.");
-    } else if (!rows.length) {
-      empty.textContent = "No jobs match these filters.";
-    }
+      (!state.fn || j.function === state.fn) &&
+      (!q || (j.function || "").toLowerCase().includes(q) || j.job_id.toLowerCase().includes(q) || j.call_id.toLowerCase().includes(q) || (j.message || "").toLowerCase().includes(q)));
+    const col = COLUMNS.find((c) => c.key === state.sort.key) || COLUMNS[6];
+    return rows.sort((a, b) => { const x = col.get(a), y = col.get(b); return (x < y ? -1 : x > y ? 1 : 0) * state.sort.dir; });
   }
-  $("provider-filter").addEventListener("change", (e) => { state.provider = e.target.value; renderJobs(); });
-  $("search").addEventListener("input", (e) => { state.search = e.target.value; renderJobs(); });
-
-  // Providers + volumes
-  function renderProviders(list) {
-    $("providers").replaceChildren(...list.map((p) => {
-      const caps = p.capabilities;
-      const capTags = caps ? [["gpu", "GPU"], ["volumes", "volumes"], ["cancellation", "cancel"], ["custom_images", "packages"], ["secrets", "secrets"]]
-        .map(([k, label]) => el("span", { class: "cap" + (caps[k] ? "" : " off"), title: caps[k] ? "supported" : "not supported", text: label })) : [];
-      const metered = (o) => Boolean(o.cpu_price_per_hour || o.memory_price_per_gb_hour);
-      const price = (o) => o.price_per_hour == null ? "price unknown"
-        : metered(o) ? (o.price_per_hour ? "$" + o.price_per_hour.toFixed(2) + "/h + " : "") + "per CPU and GB"
-        : o.price_per_hour === 0 ? "free" : "$" + o.price_per_hour.toFixed(2) + "/h";
-      let offers = null;
-      if (p.offers.length) {
-        const free = p.offers.filter((o) => o.price_per_hour === 0 && !metered(o)).length;
-        const gpus = p.offers.filter((o) => o.gpu && o.price_per_hour != null).sort((a, b) => a.price_per_hour - b.price_per_hour);
-        const bits = [`${p.offers.length} offer${p.offers.length === 1 ? "" : "s"}`];
-        if (free) bits.push(`${free} free`);
-        if (gpus.length) bits.push(`GPUs from ${price(gpus[0])} (${gpus[0].gpu.type})`);
-        offers = el("details", {}, el("summary", { text: bits.join(" · ") }),
-          el("div", { class: "offer-list" }, ...p.offers.map((o) => el("div", { text: `${o.name}${o.gpu ? ` · ${o.gpu.count}×${o.gpu.type}` : ""} · ${price(o)}` }))));
-      }
-      return el("div", { class: "prov" + (p.available ? " ready" : "") },
-        el("span", { class: "dot", title: p.available ? "ready" : "unavailable" }),
-        el("div", {},
-          el("div", { class: "pname" }, p.name, p.default ? el("small", { text: "default" }) : p.in_auto ? null : el("small", { text: "not in auto" })),
-          p.available ? (caps.notes.length ? el("div", { class: "reason", text: caps.notes.join(" ") }) : null) : el("div", { class: "reason", text: p.reason }),
-          offers,
-          capTags.length ? el("div", { class: "caps" }, ...capTags) : null));
+  function renderJobFilters() {
+    const counts = { all: state.jobs.length, active: state.jobs.filter(isActive).length };
+    for (const s of ["succeeded", "failed", "cancelled"]) counts[s] = state.jobs.filter((j) => j.state === s).length;
+    $("state-filter").replaceChildren(...FILTERS.map(([key, label]) =>
+      el("button", { class: state.filter === key ? "on" : "", "aria-pressed": String(state.filter === key), onclick: () => { state.filter = key; state.pageNo = 0; renderJobs(); } },
+        label, el("span", { class: "n", text: compact(counts[key]) }))));
+    const fill = (select, values, all, current) => {
+      select.replaceChildren(el("option", { value: "", text: all }), ...values.map((v) => el("option", { value: v, text: v })));
+      select.value = values.includes(current) ? current : "";
+      return select.value;
+    };
+    state.provider = fill($("provider-filter"), [...new Set(state.jobs.map((j) => j.provider))].sort(), "All providers", state.provider);
+    state.fn = fill($("function-filter"), [...new Set(state.jobs.map((j) => j.function).filter(Boolean))].sort(), "All functions", state.fn);
+  }
+  function renderJobsHead() {
+    $("jobs-head").replaceChildren(...COLUMNS.map((c) => {
+      const on = state.sort.key === c.key;
+      return el("th", { class: "sortable" + (c.num ? " num" : ""), "aria-sort": on ? (state.sort.dir > 0 ? "ascending" : "descending") : "none", tabindex: 0,
+        onclick: () => sortBy(c.key), onkeydown: (e) => { if (e.key === "Enter") sortBy(c.key); } },
+        c.label, el("span", { class: "arrow", text: on ? (state.sort.dir > 0 ? "↑" : "↓") : "" }));
     }));
   }
-  function renderVolumes(volumes) {
-    const box = $("volumes");
-    if (!volumes.length) {
-      box.replaceChildren(el("div", { class: "empty" }, "No volumes yet. Mount ", el("code", { text: 'nc.Volume("name")' }), " in a function to create one."));
-      return;
-    }
-    box.replaceChildren(el("table", {},
-      el("thead", {}, el("tr", {}, el("th", { text: "Volume" }), el("th", { class: "num", text: "Files" }), el("th", { class: "num", text: "Size" }), el("th", { class: "num", text: "Updated" }))),
-      el("tbody", {}, ...volumes.map((v) => el("tr", { style: "cursor: default" },
-        el("td", {}, el("b", { text: v.name })),
-        el("td", { class: "num", text: String(v.files) }),
-        el("td", { class: "num", text: v.bytes < 1e6 ? (v.bytes / 1e3).toFixed(1) + " KB" : (v.bytes / 1e6).toFixed(1) + " MB" }),
-        el("td", { class: "num muted", text: ago(v.updated_at) }))))));
+  function sortBy(key) {
+    state.sort = state.sort.key === key ? { key, dir: -state.sort.dir } : { key, dir: key === "function" || key === "provider" || key === "state" ? 1 : -1 };
+    renderJobs();
+  }
+  function renderJobs() {
+    renderJobFilters();
+    renderJobsHead();
+    const rows = filteredJobs();
+    const pages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+    state.pageNo = Math.min(state.pageNo, pages - 1);
+    const slice = rows.slice(state.pageNo * state.pageSize, (state.pageNo + 1) * state.pageSize);
+    $("jobs-table").classList.toggle("dense", state.dense);
+    $("jobs").replaceChildren(...slice.map((j) => el("tr", { class: "clickable" + (state.open === j.job_id ? " selected" : ""), tabindex: 0, "data-id": j.job_id,
+        onclick: () => goJob(j.job_id), onkeydown: (e) => { if (e.key === "Enter") goJob(j.job_id); } },
+      el("td", {}, el("span", { class: "fn", text: j.function || "–" }), j.attempt > 1 ? el("span", { class: "attempt-tag", title: "failover attempt", text: "attempt " + j.attempt }) : null),
+      el("td", { title: j.message || null }, badge(j)),
+      el("td", { class: "where" }, el("b", { text: j.provider }), el("span", { text: (j.offer ? " / " + j.offer : "") + (j.gpu ? " · " + j.gpu : "") })),
+      el("td", { class: "num" + (j.queued_seconds != null ? " muted" : ""), title: j.queued_seconds != null ? "waiting in the provider's queue; not counted as usage" : null, text: jobDuration(j) }),
+      el("td", { class: "num", text: j.cost_usd == null ? "–" : j.cost_usd === 0 ? "free" : usd(j.cost_usd) }),
+      el("td", { class: "num muted", title: j.metered ? "plus per-CPU and per-GB rates" : null, text: jobPrice(j) }),
+      el("td", { class: "num muted", title: fullTime(j.created_at), text: ago(j.created_at) }),
+      el("td", { class: "mono muted", title: j.job_id, text: j.job_id.replace(/^job-/, "").slice(0, 10) }))));
+    const box = $("jobs-empty");
+    box.hidden = slice.length > 0;
+    if (!state.jobs.length) box.replaceChildren(el("div", { class: "big", text: "No jobs yet" }), "Call ", el("code", { text: "fn.remote()" }), " or ", el("code", { text: "fn.spawn()" }), " and they show up here.");
+    else if (!rows.length) box.replaceChildren(el("div", { class: "big", text: "No jobs match" }), el("button", { class: "link-btn", onclick: clearFilters, text: "Clear filters" }));
+    const from = rows.length ? state.pageNo * state.pageSize + 1 : 0;
+    $("pager").replaceChildren(
+      el("span", { text: `${compact(from)}–${compact(Math.min(rows.length, (state.pageNo + 1) * state.pageSize))} of ${compact(rows.length)}${rows.length !== state.jobs.length ? ` (filtered from ${compact(state.jobs.length)})` : ""}` }),
+      el("span", { class: "toolbar" },
+        el("select", { "aria-label": "Rows per page", onchange: (e) => { state.pageSize = Number(e.target.value); state.pageNo = 0; renderJobs(); } },
+          ...[25, 50, 100, 250].map((n) => el("option", { value: n, selected: n === state.pageSize, text: n + " per page" }))),
+        el("button", { class: "btn", disabled: state.pageNo === 0, onclick: () => { state.pageNo--; renderJobs(); } }, "Previous"),
+        el("button", { class: "btn", disabled: state.pageNo >= pages - 1, onclick: () => { state.pageNo++; renderJobs(); } }, "Next")));
+    $("pager").hidden = rows.length <= 25;
+  }
+  function clearFilters() {
+    state.filter = "all"; state.provider = ""; state.fn = ""; state.search = ""; $("search").value = "";
+    renderJobs();
+  }
+  $("provider-filter").addEventListener("change", (e) => { state.provider = e.target.value; state.pageNo = 0; renderJobs(); });
+  $("function-filter").addEventListener("change", (e) => { state.fn = e.target.value; state.pageNo = 0; renderJobs(); });
+  $("search").addEventListener("input", (e) => { state.search = e.target.value; state.pageNo = 0; renderJobs(); });
+  $("dense").checked = state.dense;
+  $("dense").addEventListener("change", (e) => { state.dense = e.target.checked; savePrefs(); renderJobs(); });
+  async function loadJobs() {
+    try {
+      const [jobs, summary] = await Promise.all([api("jobs?limit=5000"), api("summary?days=" + state.range)]);
+      state.jobs = jobs; state.summary = summary;
+      $("nav-running").textContent = summary.running ? String(summary.running) : "";
+      setOnline(true);
+      renderJobs();
+      markUpdated();
+    } catch (e) { handleError(e); }
   }
 
-  // Drawer
-  async function openJob(id) {
+  // ---------------------------------------------------------------- Job drawer
+  const goJob = (id) => { location.hash = "#/jobs/" + encodeURIComponent(id); };
+  async function openJob(id, push = true) {
+    if (push) { goJob(id); return; }
+    const fresh = state.open !== id;
     state.open = id;
     $("drawer").classList.add("open");
     $("drawer").setAttribute("aria-hidden", "false");
     $("scrim").classList.add("open");
-    $("d-logs").textContent = "Loading…";
-    await refreshDrawer(true);
+    if (fresh) {
+      state.detail = null; state.logs = ""; state.tab = "output";
+      $("d-title").replaceChildren(el("span", { class: "skeleton", text: "Loading…" }));
+      $("d-ids").replaceChildren();
+      $("d-logs").textContent = "Loading…";
+      renderTabs();
+      document.querySelectorAll("#jobs tr").forEach((tr) => tr.classList.toggle("selected", tr.dataset.id === id));
+    }
+    await refreshDrawer(fresh);
   }
-  function closeJob() {
+  function closeJob(push = true) {
     state.open = null;
     $("drawer").classList.remove("open");
     $("drawer").setAttribute("aria-hidden", "true");
     $("scrim").classList.remove("open");
+    document.querySelectorAll("#jobs tr.selected").forEach((tr) => tr.classList.remove("selected"));
+    if (push && location.hash.startsWith("#/jobs/")) history.pushState(null, "", "#/jobs");
+  }
+  function renderTabs() {
+    const d = state.detail;
+    const tabs = [["output", "Output"], ["details", "Details"]];
+    if (d && d.attempts.length > 1) tabs.push(["attempts", "Attempts", d.attempts.length]);
+    if (d && d.error) tabs.push(["error", "Error"]);
+    if (!tabs.some(([k]) => k === state.tab)) state.tab = "output";
+    $("d-tabs").replaceChildren(...tabs.map(([k, label, n]) => el("button", { role: "tab", class: state.tab === k ? "on" : "", "aria-selected": String(state.tab === k),
+      onclick: () => { state.tab = k; renderTabs(); } }, label, n ? el("span", { class: "n", text: n }) : null)));
+    document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === state.tab));
   }
   async function refreshDrawer(first = false) {
     const id = state.open;
     if (!id) return;
+    let d;
     try {
-      const d = await api("jobs/" + encodeURIComponent(id));
+      d = await api("jobs/" + encodeURIComponent(id));
+    } catch (e) {
       if (state.open !== id) return;
-      $("d-title").replaceChildren(d.function || "job", " ", badge(d));
-      $("d-ids").textContent = d.call_id === d.job_id ? d.job_id : `${d.job_id} · ${d.call_id}`;
-      const facts = [
-        ["Provider", `${d.provider}${d.offer ? " / " + d.offer : ""}${d.gpu ? " · " + d.gpu : ""}`],
-        ["Price", d.price_per_hour == null ? "unknown" : d.metered ? `$${d.price_per_hour.toFixed(3)}/h plus per-CPU and per-GB rates` : d.price_per_hour === 0 ? "free" : `$${d.price_per_hour.toFixed(3)}/h`],
-        ["Duration", duration(d.duration_seconds) + (d.timeout ? ` of ${duration(d.timeout)} limit` : "")],
-        d.quota ? ["Quota", `${d.quota}: ${(d.consumed ?? d.reserved).toFixed(3)}${d.consumed == null ? " held" : " used"}`] : null,
-        d.message ? ["Message", d.message] : null,
-        d.exit_code != null ? ["Exit code", String(d.exit_code)] : null,
-        ["Submitted", new Date(d.created_at).toLocaleString()],
-      ].filter(Boolean);
-      $("d-facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
-      $("d-error-wrap").hidden = !d.error;
-      if (d.error) {
-        $("d-error-sub").textContent = `${d.error.exc_type} · raised during ${d.error.stage}`;
-        $("d-error").textContent = d.error.traceback || d.error.message;
-      }
-      $("d-attempts-wrap").hidden = d.attempts.length < 2;
-      $("d-attempts").replaceChildren(...d.attempts.map((a) => el("div", { class: "tl" },
-        el("span", { class: "n", text: a.attempt }),
-        el("div", {}, el("div", {}, el("b", { text: `${a.provider}${a.offer ? "/" + a.offer : ""}` }), "  ", badge(a)),
-          el("div", { class: "msg", text: `${a.job_id} · ${duration(a.duration_seconds)}${a.message ? " · " + a.message : ""}` })))));
-      const cancel = $("d-cancel");
-      cancel.hidden = !isActive(d);
-      if ($("d-follow").checked || first) {
+      if (e.status === 404) { $("d-title").textContent = "Job not found"; $("d-ids").textContent = id; $("d-logs").textContent = "No job or call with this id on this machine."; return; }
+      $("d-logs").textContent = "Could not load: " + e.message;
+      return;
+    }
+    if (state.open !== id) return;
+    const hadError = state.detail && state.detail.error;
+    state.detail = d;
+    if (first && d.error) state.tab = "error";
+    else if (!hadError && d.error && state.tab === "output" && !first) { /* keep the viewer where they are */ }
+    $("d-title").replaceChildren(el("span", { text: d.function || "job" }), badge(d));
+    $("d-ids").replaceChildren(copyButton(d.job_id), d.call_id !== d.job_id ? [el("span", { class: "faint", text: "·" }), copyButton(d.call_id)] : null);
+    const facts = [
+      ["Provider", `${d.provider}${d.offer ? " / " + d.offer : ""}`],
+      d.gpu ? ["GPU", d.gpu] : null,
+      ["Rate", d.price_per_hour == null ? "unknown" : d.metered ? `${usd(d.price_per_hour, { exact: true })}/h plus per-CPU and per-GB rates` : rate(d.price_per_hour)],
+      ["Cost so far", d.cost_usd == null ? "unknown" : d.cost_usd === 0 ? "free" : usd(d.cost_usd, { exact: true }) + " at list price"],
+      d.queued_seconds != null ? ["Queued", duration(d.queued_seconds) + " so far (not counted as usage)"] : ["Ran for", duration(d.duration_seconds) + (d.timeout ? ` of ${duration(d.timeout)} limit` : "")],
+      d.started_at ? ["Started running", fullTime(d.started_at)] : null,
+      d.quota ? ["Allowance", `${d.quota}: ${(d.consumed ?? d.reserved ?? 0).toFixed(3)} ${d.consumed == null ? "held" : "used"}`] : null,
+      d.failure ? ["Failure kind", d.failure] : null,
+      d.message ? ["Message", d.message] : null,
+      d.exit_code != null ? ["Exit code", String(d.exit_code)] : null,
+      ["Submitted", fullTime(d.created_at)],
+      d.finished_at ? ["Finished", fullTime(d.finished_at)] : null,
+      d.attempt > 1 ? ["Attempt", `${d.attempt} of this call`] : null,
+      ["CLI", `ncpt status ${d.job_id}`],
+    ].filter(Boolean);
+    $("d-facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, k === "CLI" ? copyButton(v) : v)]));
+    if (d.error) {
+      $("d-error-sub").textContent = `${d.error.exc_type} · raised during ${d.error.stage}`;
+      $("d-error").textContent = d.error.traceback || d.error.message;
+    }
+    $("d-attempts").replaceChildren(...d.attempts.map((a) => el("div", { class: "tl" + (a.job_id === d.job_id ? " current" : "") },
+      el("span", { class: "n", text: a.attempt }),
+      el("div", {}, el("div", { style: "display:flex; gap:10px; align-items:center; flex-wrap:wrap" }, el("b", { text: `${a.provider}${a.offer ? "/" + a.offer : ""}` }), badge(a),
+          a.job_id !== d.job_id ? el("button", { class: "link-btn", onclick: () => goJob(a.job_id), text: "open" }) : null),
+        el("div", { class: "msg", text: `${a.job_id} · ${duration(a.duration_seconds)}${a.message ? " · " + a.message : ""}` })))));
+    $("d-cancel").hidden = !isActive(d);
+    renderTabs();
+    if ($("d-follow").checked || first) {
+      try {
         const { logs, truncated } = await api("jobs/" + encodeURIComponent(d.job_id) + "/logs");
+        if (state.open !== id) return;
+        state.logs = logs;
         const pre = $("d-logs");
         const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
         pre.textContent = (truncated ? "… earlier output truncated …\n" : "") + (logs || (isActive(d) ? "(no output yet)" : "(no output)"));
+        $("d-log-size").textContent = logs ? `${compact(logs.split("\n").length)} lines` : "";
         if (atBottom || first) pre.scrollTop = pre.scrollHeight;
+      } catch (e) {
+        $("d-logs").textContent = "Could not load output: " + e.message;
       }
-    } catch (e) {
-      $("d-logs").textContent = "Could not load: " + e.message;
     }
   }
-  $("d-close").addEventListener("click", closeJob);
-  $("scrim").addEventListener("click", closeJob);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeJob(); });
+  $("d-close").addEventListener("click", () => closeJob());
+  $("scrim").addEventListener("click", () => closeJob());
+  $("d-wrap").addEventListener("change", (e) => $("d-logs").classList.toggle("wrap", e.target.checked));
+  $("d-link").addEventListener("click", () => copy(location.origin + "/#/jobs/" + encodeURIComponent(state.open)));
+  $("d-download").addEventListener("click", () => {
+    const a = el("a", { href: URL.createObjectURL(new Blob([state.logs], { type: "text/plain" })), download: (state.open || "job") + ".log" });
+    document.body.append(a); a.click(); a.remove();
+  });
   $("d-cancel").addEventListener("click", async () => {
+    const id = state.open;
+    if (!await confirmDialog("Cancel this job?", `${state.detail?.function || id} on ${state.detail?.provider}. The provider stops it; this can't be undone.`, "Cancel job")) return;
     const btn = $("d-cancel");
     btn.disabled = true;
     try {
-      await api("jobs/" + encodeURIComponent(state.open) + "/cancel", { method: "POST" });
+      await api("jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
       toast("Cancellation requested");
-      await Promise.all([refreshDrawer(), refreshFast()]);
+      await Promise.all([refreshDrawer(), loadPage()]);
     } catch (e) {
       toast(e.message);
     } finally {
@@ -757,55 +1364,416 @@ pre.logs {
     }
   });
 
-  // Data loops
-  function setLive(ok, text) {
-    $("live").classList.toggle("stale", !ok);
-    $("live-text").textContent = text;
+  // ---------------------------------------------------------------- Prices
+  const PRICE_METRICS = [["hourly", "Per hour"], ["per_gpu", "Per GPU-hour"], ["your", "Your cost"]];
+  const TIER_TAG = { "free": ["good", "free"], "free quota": ["good", "free allowance"], "credits": ["info", "covered by credits"], "paid": ["", "paid"], "unknown": ["warn", "price unknown"] };
+  const pq = state.priceQuery;
+  function priceMetric() { return pq.metric || (pq.gpu && pq.gpu !== "cpu" ? "per_gpu" : "hourly"); }
+  function priceValue(r, m = priceMetric()) { return m === "per_gpu" ? r.per_gpu_hour_usd : m === "your" ? r.your_usd : r.hourly_usd; }
+  function syncPriceInputs() {
+    $("p-cpu").value = pq.cpu || ""; $("p-mem").value = pq.memory || ""; $("p-hours").value = pq.hours ?? 10; $("p-all").checked = Boolean(pq.all);
   }
-  function showError(message) {
-    const banner = $("err");
-    banner.textContent = message || "";
-    banner.classList.toggle("show", Boolean(message));
+  function priceHash() {
+    const q = new URLSearchParams();
+    if (pq.gpu) q.set("gpu", pq.gpu);
+    if (pq.count) q.set("count", pq.count);
+    if (pq.cpu) q.set("cpu", pq.cpu);
+    if (pq.memory) q.set("memory", pq.memory);
+    if (pq.hours !== "" && Number(pq.hours) !== 10) q.set("hours", pq.hours);
+    if (pq.metric) q.set("metric", pq.metric);
+    if (pq.all) q.set("all", "1");
+    const s = q.toString();
+    history.replaceState(null, "", "#/prices" + (s ? "?" + s : ""));
   }
-  async function refreshFast() {
+  function setPrice(changes, refetch = true) {
+    Object.assign(pq, changes);
+    savePrefs(); priceHash();
+    if (refetch) loadPrices(false); else renderPrices();
+  }
+  let priceTimer;
+  for (const [id, key] of [["p-cpu", "cpu"], ["p-mem", "memory"], ["p-hours", "hours"]]) {
+    $(id).addEventListener("input", (e) => { clearTimeout(priceTimer); priceTimer = setTimeout(() => setPrice({ [key]: e.target.value }), 250); });
+  }
+  $("p-all").addEventListener("change", (e) => setPrice({ all: e.target.checked }));
+
+  async function loadPrices(force) {
+    const q = new URLSearchParams({ hours: pq.hours === "" ? 1 : pq.hours });
+    if (pq.gpu) q.set("gpu", pq.gpu);
+    if (pq.count) q.set("count", pq.count);
+    if (pq.cpu) q.set("cpu", pq.cpu);
+    if (pq.memory) q.set("memory", pq.memory);
+    if (pq.all) q.set("all", "1");
+    if (force) q.set("refresh", "1");
+    $("price-chart").classList.add("loading");
     try {
-      const [summary, jobs] = await Promise.all([api("summary"), api("jobs?limit=300")]);
-      state.summary = summary;
-      state.jobs = jobs;
-      renderSummary(summary);
-      renderChart(summary.daily);
-      renderJobs();
-      setLive(true, "Live · " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-      showError("");
+      const data = await api("prices?" + q);
+      // First visit with nothing picked: start on the cheapest GPU model on offer.
+      if (!pq.gpu && data.choices.length) {
+        const gpus = data.choices.filter((c) => c.family !== "cpu");
+        pq.gpu = (gpus[0] || data.choices[0]).family;
+        priceHash();
+        return loadPrices(false);
+      }
+      state.prices = data;
+      setOnline(true);
+      renderPrices();
+      markUpdated();
     } catch (e) {
-      setLive(false, "Disconnected");
-      showError(e.message.includes("token") ? "This page needs the link printed by `ncpt dashboard` (it carries an access token)." : "Lost contact with the dashboard server: " + e.message);
+      handleError(e);
+      $("price-chart").replaceChildren(empty("Couldn't compare prices", e.message));
+    } finally {
+      $("price-chart").classList.remove("loading");
     }
   }
-  async function refreshSlow(force = false) {
-    const suffix = force ? "?refresh=1" : "";
-    const tasks = [
-      api("quotas" + suffix).then(renderQuotas).catch((e) => $("quotas").replaceChildren(el("div", { class: "empty", text: "Could not load quotas: " + e.message }))),
-      api("providers" + suffix).then(renderProviders).catch((e) => $("providers").replaceChildren(el("div", { class: "empty", text: "Could not load providers: " + e.message }))),
-      api("volumes" + suffix).then(renderVolumes).catch((e) => $("volumes").replaceChildren(el("div", { class: "empty", text: "Could not load volumes: " + e.message }))),
-    ];
-    await Promise.all(tasks);
+  function renderPrices() {
+    const data = state.prices;
+    if (!data) return;
+    $("prices-fetched").textContent = "prices read " + ago(data.fetched_at);
+    $("hw-chips").replaceChildren(...(data.choices.length ? data.choices.map((c) => el("button", {
+      class: "chip" + (c.family === data.query.gpu ? " on" : ""), "aria-pressed": String(c.family === data.query.gpu),
+      title: `${plural(c.offers, "offer")} on ${c.providers.join(", ")}`,
+      onclick: () => setPrice({ gpu: c.family, count: c.counts.includes(pq.count) ? pq.count : 0 }),
+    }, el("b", { text: c.family === "cpu" ? "CPU only" : c.family }),
+      el("span", { text: c.min_per_gpu_hour == null ? plural(c.offers, "offer") : c.min_per_gpu_hour === 0 ? "from free" : "from " + usd(c.min_per_gpu_hour, { exact: true }) + (c.family === "cpu" ? "/h" : "/GPU·h") })))
+      : [el("span", { class: "muted", text: "No offers: no provider is set up here. See Settings → From the command line." })]));
+    const chosen = data.choices.find((c) => c.family === data.query.gpu);
+    const counts = chosen && chosen.family !== "cpu" ? chosen.counts : [];
+    $("gpu-count").replaceChildren(...[0, ...counts].map((n) => el("button", { class: (pq.count || 0) === n ? "on" : "", disabled: chosen?.family === "cpu",
+      onclick: () => setPrice({ count: n }) }, n ? n + "×" : "Any")));
+    if (!counts.length) $("gpu-count").replaceChildren(el("button", { class: "on", disabled: true }, chosen?.family === "cpu" ? "none" : "Any"));
+    $("p-metric").replaceChildren(...PRICE_METRICS.filter(([k]) => k !== "per_gpu" || data.query.gpu !== "cpu").map(([k, label]) =>
+      el("button", { class: priceMetric() === k ? "on" : "", onclick: () => setPrice({ metric: k }, false) }, k === "your" ? `Your cost, ${Number(data.query.hours) || 0} h` : label)));
+    renderPriceTiles();
+    renderPriceChart();
+    renderPriceTable();
+    const missing = data.providers_missing;
+    $("missing-card").hidden = !missing.length;
+    $("missing").replaceChildren(...missing.map((m) => el("div", {}, el("b", { text: m.name }), ": ", withCode(m.reason || "not set up"))));
   }
-  $("prov-refresh").addEventListener("click", async () => {
-    $("providers").classList.add("dim-load");
-    await refreshSlow(true);
-    $("providers").classList.remove("dim-load");
-    toast("Providers and quotas refreshed");
-  });
-  let resizeTimer;
-  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.summary && renderChart(state.summary.daily), 120); });
+  function renderPriceTiles() {
+    const data = state.prices, rows = data.rows.filter((r) => r.available);
+    const hours = Number(data.query.hours) || 0;
+    const known = rows.filter((r) => r.hourly_usd != null);
+    const cheapestList = [...known].sort((a, b) => (a.per_gpu_hour_usd ?? a.hourly_usd) - (b.per_gpu_hour_usd ?? b.hourly_usd))[0];
+    const paid = known.filter((r) => r.hourly_usd > 0).sort((a, b) => (a.per_gpu_hour_usd ?? a.hourly_usd) - (b.per_gpu_hour_usd ?? b.hourly_usd));
+    const yours = rows.filter((r) => r.your_usd != null).sort((a, b) => a.your_usd - b.your_usd || a.hourly_usd - b.hourly_usd)[0];
+    const name = (r) => `${r.provider} / ${r.offer}`;
+    const perUnit = data.query.gpu === "cpu" ? "/h" : "/GPU·h";
+    $("price-tiles").replaceChildren(
+      tile("Cheapest list price", cheapestList ? usd(cheapestList.per_gpu_hour_usd ?? cheapestList.hourly_usd, { exact: true }) : "–", cheapestList ? [el("b", { text: name(cheapestList) }), " " + perUnit] : "no priced offers"),
+      tile("Cheapest paid option", paid[0] ? usd(paid[0].per_gpu_hour_usd ?? paid[0].hourly_usd, { exact: true }) : "–", paid[0] ? [el("b", { text: name(paid[0]) }), " " + perUnit] : "nothing to pay for"),
+      tile(`Cheapest for you, ${hrs(hours)}`, yours ? usd(yours.your_usd) : "–", yours ? [el("b", { text: name(yours) }), yours.tier !== "paid" ? " · uses free allowance" : ""] : "no option covers that long",
+        "after your remaining free allowances and credits"),
+      tile("Options", compact(rows.length), spreadNote(paid, rows)),
+    );
+  }
+  function spreadNote(paid, rows) {
+    const unit = (r) => r.per_gpu_hour_usd ?? r.hourly_usd;
+    const providers = `across ${plural(new Set(rows.map((r) => r.provider)).size, "provider")}`;
+    if (paid.length < 2) return providers;
+    const spread = unit(paid[paid.length - 1]) / unit(paid[0]);
+    return `${providers} · paid prices vary ${spread.toFixed(1)}×`;
+  }
+  function renderPriceChart() {
+    const data = state.prices;
+    const wrap = $("price-chart");
+    const metric = priceMetric();
+    const hours = Number(data.query.hours) || 0;
+    const rows = [...data.rows].sort((a, b) => {
+      const x = priceValue(a, metric), y = priceValue(b, metric);
+      if (a.available !== b.available) return a.available ? -1 : 1;
+      if (x == null || y == null) return (x == null) - (y == null);
+      return x - y || (b.vram_gb || 0) - (a.vram_gb || 0);
+    });
+    const hw = data.query.gpu === "cpu" ? "CPU-only machines" : `${data.query.gpu}${data.query.gpu_count ? " ×" + data.query.gpu_count : ""}`;
+    $("price-chart-title").textContent = { hourly: "Price per hour", per_gpu: "Price per GPU-hour", your: `Your cost for ${hrs(hours)}` }[metric];
+    $("price-chart-sub").textContent = hw;
+    $("price-legend").replaceChildren(
+      el("span", {}, el("i", { style: "background: var(--series-1)" }), "available"),
+      data.rows.some((r) => !r.available) ? el("span", {}, el("i", { style: "background: var(--muted-mark)" }), "unavailable") : null);
+    if (!rows.length) {
+      wrap.replaceChildren(empty("No offers match", data.query.cpu || data.query.memory ? "Lower the CPU or memory minimums, or pick other hardware." : "Pick other hardware above, or include unavailable offers."));
+      return;
+    }
+    const width = Math.max(wrap.clientWidth, 320);
+    const narrow = width < 640;
+    const labelW = narrow ? 150 : 250, valueW = narrow ? 92 : 210;
+    const rowH = 34, barH = 18, padT = 6, padB = 26;
+    const height = padT + rows.length * rowH + padB;
+    const vals = rows.map((r) => priceValue(r, metric)).filter((v) => v != null);
+    const scale = niceScale(Math.max(...vals, 0) || 1, narrow ? 3 : 5);
+    const plotX = labelW, plotW = Math.max(60, width - labelW - valueW);
+    const x = (v) => plotX + (v / scale.max) * plotW;
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": `${$("price-chart-title").textContent} for ${hw}, by provider and offer` });
+    for (let v = 0; v <= scale.max + 1e-9; v += scale.step) {
+      svg.append(svgEl("line", { x1: x(v), x2: x(v), y1: padT, y2: height - padB, stroke: css(v === 0 ? "--axis" : "--grid"), "stroke-width": 1 }));
+      svg.append(svgText({ x: x(v), y: height - 8, "text-anchor": "middle", class: "axis-text" }, tickLabel(v, "usd")));
+    }
+    const tip = tipFor(wrap);
+    rows.forEach((r, i) => {
+      const yTop = padT + i * rowH;
+      const cy = yTop + rowH / 2;
+      const v = priceValue(r, metric);
+      const g = svgEl("g", { class: "row" });
+      const spec = [r.gpu_count ? `${r.gpu_count}× ${r.gpu}` : null, r.vram_gb ? `${r.vram_gb}GB` : null, r.cpu ? `${r.cpu} vCPU` : null].filter(Boolean).join(" · ");
+      g.append(svgText({ x: 0, y: cy - 2, class: "bar-name" }, truncate(`${r.provider} / ${r.offer}`, narrow ? 22 : 36)));
+      g.append(svgText({ x: 0, y: cy + 12, class: "bar-meta" }, truncate(spec, narrow ? 24 : 40)));
+      const color = r.available ? css("--series-1") : css("--muted-mark");
+      if (v != null && v > 0) g.append(svgEl("path", { d: roundedEnd(x(0), cy - barH / 2, Math.max(2, x(v) - x(0)), barH, 4), fill: color, class: "mark" }));
+      else if (v === 0) g.append(svgEl("rect", { x: x(0), y: cy - barH / 2, width: 3, height: barH, rx: 1.5, fill: css("--good") }));
+      const valueText = v == null ? (metric === "your" && r.covered_hours ? `only ${hrs(r.covered_hours)} left` : "unknown") : v === 0 ? "free" : usd(v, { exact: metric !== "your" });
+      const endX = v != null && v > 0 ? x(v) + 8 : x(0) + 10;
+      const label = svgText({ x: endX, y: cy + 4, class: "bar-label" }, valueText);
+      g.append(label);
+      if (!narrow) {
+        const [, tierText] = TIER_TAG[r.tier] || ["", r.tier];
+        const note = !r.available ? "unavailable" : r.free_only_blocks ? "paid · blocked by free_only" : tierText;
+        g.append(svgText({ x: endX + valueText.length * 7.2 + 8, y: cy + 4, class: "bar-meta" }, note));
+      }
+      const hit = svgEl("rect", { x: 0, y: yTop, width, height: rowH, fill: "transparent", tabindex: 0, "aria-label": `${r.provider} ${r.offer}: ${valueText}` });
+      const show = (px, py) => {
+        g.classList.add("hovered");
+        tip.replaceChildren(
+          el("div", { class: "t-title", text: `${r.provider} / ${r.offer}` }),
+          el("div", { class: "t-row" }, el("i", { class: "key", style: `background:${color}` }), el("b", { text: rate(r.hourly_usd) }), el("span", { text: "per hour" + (r.metered ? " (usage-billed)" : "") })),
+          r.gpu_count > 1 && r.per_gpu_hour_usd != null ? el("div", { class: "t-row" }, el("i", { class: "key" }), el("b", { text: rate(r.per_gpu_hour_usd) }), el("span", { text: "per GPU-hour" })) : null,
+          el("div", { class: "t-row" }, el("i", { class: "key" }), el("b", { text: r.list_usd == null ? "–" : usd(r.list_usd) }), el("span", { text: `list, ${hrs(hours)}` })),
+          el("div", { class: "t-row" }, el("i", { class: "key" }), el("b", { text: r.your_usd == null ? "–" : usd(r.your_usd) }), el("span", { text: `for you, ${hrs(hours)}` })),
+          el("div", { class: "t-note", text: [spec, r.memory_gb ? r.memory_gb + " GB RAM" : null].filter(Boolean).join(" · ") }),
+          r.covered_hours > 0 ? el("div", { class: "t-note", text: `${r.quota}: covers about ${hrs(r.covered_hours)}` }) : null,
+          !r.available ? el("div", { class: "t-note", text: r.unavailable_reason }) : null,
+          r.free_only_blocks ? el("div", { class: "t-note", text: "free_only is on, so the scheduler won't use this" }) : null,
+        );
+        tip.classList.add("show");
+        placeTip(wrap, tip, px ?? endX, py ?? yTop);
+      };
+      hit.addEventListener("pointermove", (e) => { const b = svg.getBoundingClientRect(); show((e.clientX - b.left) * (width / b.width), (e.clientY - b.top) * (height / b.height)); });
+      hit.addEventListener("focus", () => show());
+      const hide = () => { g.classList.remove("hovered"); tip.classList.remove("show"); };
+      hit.addEventListener("pointerleave", hide);
+      hit.addEventListener("blur", hide);
+      svg.append(g, hit);
+    });
+    wrap.replaceChildren(svg, tip);
+  }
+  const truncate = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+  function renderPriceTable() {
+    const data = state.prices, hours = Number(data.query.hours) || 0;
+    if (!data.rows.length) { $("price-table").replaceChildren(empty("No offers match")); return; }
+    const isGpu = data.query.gpu !== "cpu";
+    $("price-table").replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, ...["Provider", "Offer", isGpu ? "GPUs" : null, "vCPU", "Memory", "Per hour", isGpu ? "Per GPU-h" : null, `List, ${hrs(hours)}`, `Your cost, ${hrs(hours)}`, "Status"]
+        .filter(Boolean).map((h, i) => el("th", { class: i >= 2 && h !== "Status" ? "num" : "", text: h })))),
+      el("tbody", {}, ...data.rows.map((r) => {
+        const [cls, text] = TIER_TAG[r.tier] || ["", r.tier];
+        return el("tr", { style: r.available ? null : "opacity:.6" },
+          el("td", {}, el("b", { style: "font-weight:560", text: r.provider }), r.in_auto ? null : el("span", { class: "tag", style: "margin-left:6px", title: "not in auto_providers: the scheduler won't pick it unless asked", text: "not in auto" })),
+          el("td", { class: "mono", text: r.offer }),
+          isGpu ? el("td", { class: "num", text: `${r.gpu_count}×${r.vram_gb ? " " + r.vram_gb + " GB" : ""}` }) : null,
+          el("td", { class: "num", text: r.cpu ?? "–" }),
+          el("td", { class: "num", text: r.memory_gb != null ? r.memory_gb + " GB" : "–" }),
+          el("td", { class: "num", title: r.metered ? "usage-billed: priced for the vCPUs and memory above (1 each if blank)" : null, text: rate(r.hourly_usd) + (r.metered ? "*" : "") }),
+          isGpu ? el("td", { class: "num", text: r.per_gpu_hour_usd == null ? "–" : usd(r.per_gpu_hour_usd, { exact: true }) }) : null,
+          el("td", { class: "num", text: r.list_usd == null ? "–" : usd(r.list_usd) }),
+          el("td", { class: "num", title: r.covered_hours ? `${r.quota} covers about ${hrs(r.covered_hours)}` : null }, el("b", { style: "font-weight:600", text: r.your_usd != null ? usd(r.your_usd) : r.covered_hours ? `only ${hrs(r.covered_hours)}` : "–" })),
+          el("td", {}, el("span", { style: "display:inline-flex; gap:4px; flex-wrap:wrap" },
+            !r.available ? el("span", { class: "tag bad", title: r.unavailable_reason, text: "unavailable" }) : el("span", { class: "tag " + cls, text }),
+            r.covered_hours > 0 && r.available ? el("span", { class: "tag", title: `${r.quota} has about this many hours left for this offer`, text: hrs(r.covered_hours) + " covered" }) : null,
+            r.free_only_blocks ? el("span", { class: "tag warn", title: "free_only is on", text: "blocked by free_only" }) : null,
+            r.max_timeout ? el("span", { class: "tag", title: "longest job this offer allows", text: "max " + duration(r.max_timeout) }) : null)));
+      }))));
+  }
 
-  refreshFast();
-  refreshSlow();
-  if (linkedJob) openJob(linkedJob);
-  setInterval(() => { if (!document.hidden) refreshFast(); }, 3000);
+  // ---------------------------------------------------------------- Providers
+  const PROV_FILTERS = [["all", "All"], ["ready", "Ready"], ["unavailable", "Not set up"]];
+  function renderProviders() {
+    const list = state.providers;
+    if (!list) return;
+    const usage = state.usage ? Object.fromEntries(state.usage.providers.map((p) => [p.provider, p])) : {};
+    $("prov-filter").replaceChildren(...PROV_FILTERS.map(([k, label]) => el("button", { class: state.provFilter === k ? "on" : "", onclick: () => { state.provFilter = k; renderProviders(); } },
+      label, el("span", { class: "n", text: list.filter((p) => k === "all" || (k === "ready") === p.available).length }))));
+    const shown = list.filter((p) => state.provFilter === "all" || (state.provFilter === "ready") === p.available)
+      .sort((a, b) => (b.available - a.available) || (b.default - a.default) || (b.in_auto - a.in_auto));
+    $("providers").replaceChildren(...shown.map((p) => {
+      const caps = p.capabilities;
+      const u = usage[p.name];
+      const status = p.available ? el("span", { class: "tag good", text: "ready" }) : el("span", { class: "tag", text: "not set up" });
+      const head = el("div", { class: "card-head" },
+        el("span", { class: "pname", text: p.name }), status,
+        p.default ? el("span", { class: "tag info", text: "default" }) : null,
+        p.available && !p.in_auto ? el("span", { class: "tag", title: "not in auto_providers", text: "not in auto" }) : null,
+        el("span", { class: "spacer" }),
+        u && u.jobs ? el("span", { class: "sub", text: `${plural(u.jobs, "job")} · ${usd(u.list_usd)}` }) : null);
+      if (!p.available) {
+        const cmd = (p.reason || "").match(/`([^`]+)`/);
+        return el("div", { class: "card prov-card unready" }, head,
+          el("div", { class: "section" }, el("div", { class: "reason" }, withCode(p.reason || "not usable here")),
+            cmd ? el("div", { style: "margin-top:8px" }, copyButton(cmd[1], el("code", { text: cmd[1] }))) : null));
+      }
+      const capTags = [["gpu", "GPU"], ["volumes", "volumes"], ["cancellation", "cancel"], ["custom_images", "packages"], ["secrets", "secrets"], ["logs", "logs"]]
+        .map(([k, label]) => el("span", { class: "tag" + (caps[k] ? "" : " off"), title: caps[k] ? "supported" : "not supported", text: label }));
+      if (caps.max_timeout) capTags.push(el("span", { class: "tag", text: "max " + duration(caps.max_timeout) }));
+      if (caps.max_concurrency) capTags.push(el("span", { class: "tag", text: caps.max_concurrency + " at a time" }));
+      const offers = [...p.offers].sort((a, b) => (a.price_per_hour ?? 1e9) - (b.price_per_hour ?? 1e9));
+      const offerRow = (o) => el("tr", { style: o.available === false ? "opacity:.55" : null, title: o.unavailable_reason || null },
+        el("td", { class: "mono", text: o.name }),
+        el("td", { text: o.gpu ? `${o.gpu.count}× ${o.gpu.type}` : "CPU" }),
+        el("td", { class: "num", text: o.cpu ?? "–" }),
+        el("td", { class: "num", text: (o.cpu_price_per_hour || o.memory_price_per_gb_hour) ? (o.price_per_hour ? usd(o.price_per_hour, { exact: true }) + "+" : "usage") : rate(o.price_per_hour) }));
+      const LIMIT = 6;
+      const tbody = el("tbody", {}, ...offers.slice(0, LIMIT).map(offerRow));
+      const more = offers.length > LIMIT ? el("button", { class: "link-btn", style: "margin-top:6px", onclick: (e) => { tbody.replaceChildren(...offers.map(offerRow)); e.target.remove(); } }, `Show all ${offers.length} offers`) : null;
+      return el("div", { class: "card prov-card" }, head,
+        caps.notes.length ? el("div", { class: "section" }, el("div", { class: "reason", text: caps.notes.join(" ") })) : null,
+        el("div", { class: "section" }, el("div", { class: "caps" }, ...capTags)),
+        u && (u.quotas.length || u.quota_error) ? el("div", { class: "section" }, el("h3", { text: "Free allowances" }), el("div", { class: "meters" }, ...providerMeters(u, false)),
+          u.quota_error ? el("div", { class: "faint", style: "font-size:12px", text: "couldn't read: " + u.quota_error }) : null) : null,
+        offers.length ? el("div", { class: "section" }, el("h3", {}, "Offers ", el("a", { href: "#/prices", class: "link-btn", style: "margin-left:6px", text: "compare" })),
+          el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Offer" }), el("th", { text: "Hardware" }), el("th", { class: "num", text: "vCPU" }), el("th", { class: "num", text: "Rate" }))), tbody), more)
+          : el("div", { class: "section faint", style: "font-size:12.5px", text: p.in_auto || p.default ? "No offers." : "Offers aren't read for providers outside auto_providers. The Prices page reads them all." }));
+    }));
+  }
+  async function loadProviders(force) {
+    const suffix = force ? "?refresh=1" : "";
+    try {
+      const [providers, usage] = await Promise.all([api("providers" + suffix), api(`usage?days=${state.range}` + (force ? "&refresh=1" : ""))]);
+      state.providers = providers; state.usage = usage;
+      setOnline(true);
+      renderProviders();
+      markUpdated();
+    } catch (e) {
+      handleError(e);
+      $("providers").replaceChildren(el("div", { class: "card" }, empty("Couldn't load providers", e.message)));
+    }
+  }
+
+  // ---------------------------------------------------------------- Volumes
+  function renderVolumes() {
+    const all = state.volumes || [];
+    const q = $("vol-search").value.trim().toLowerCase();
+    const list = all.filter((v) => !q || v.name.toLowerCase().includes(q));
+    $("vol-total").textContent = all.length ? `${plural(all.length, "volume")} · ${bytes(all.reduce((s, v) => s + v.bytes, 0))}` : "";
+    if (!all.length) {
+      $("volumes").replaceChildren(empty("No volumes yet", "Mount ", el("code", { text: 'nc.Volume("name")' }), " in a function to create one."));
+      return;
+    }
+    $("volumes").replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, el("th", { text: "Volume" }), el("th", { class: "num", text: "Files" }), el("th", { class: "num", text: "Size" }), el("th", { class: "num", text: "Updated" }), el("th", { text: "CLI" }))),
+      el("tbody", {}, ...list.map((v) => el("tr", {},
+        el("td", {}, el("b", { style: "font-weight:560", text: v.name })),
+        el("td", { class: "num", text: compact(v.files) }),
+        el("td", { class: "num", text: bytes(v.bytes) }),
+        el("td", { class: "num muted", title: fullTime(v.updated_at), text: ago(v.updated_at) }),
+        el("td", {}, copyButton(`ncpt volumes ls ${v.name}`, el("code", { text: `ncpt volumes ls ${v.name}` }))))))));
+  }
+  $("vol-search").addEventListener("input", renderVolumes);
+  async function loadVolumes(force) {
+    try {
+      state.volumes = await api("volumes" + (force ? "?refresh=1" : ""));
+      setOnline(true);
+      renderVolumes();
+      markUpdated();
+    } catch (e) {
+      handleError(e);
+      $("volumes").replaceChildren(empty("Couldn't load volumes", e.message));
+    }
+  }
+
+  // ---------------------------------------------------------------- Settings
+  const CLI = [
+    ["ncpt overview", "this overview, in the terminal (--watch to keep it live)"],
+    ["ncpt jobs", "recent jobs (--state, --provider, --watch)"],
+    ["ncpt status ID", "one job and every attempt of its call"],
+    ["ncpt logs ID -f", "follow a job's output"],
+    ["ncpt usage --days 30", "usage and cost per provider"],
+    ["ncpt quotas", "free allowances left"],
+    ["ncpt prices A100 --hours 10", "compare prices across providers"],
+    ["ncpt plan --gpu T4", "where a job would run, and why not elsewhere"],
+    ["ncpt login", "set up providers"],
+  ];
+  async function loadSettings() {
+    try {
+      const [summary, config] = await Promise.all([api("summary?days=" + state.range), api("config")]);
+      state.summary = summary; state.config = config;
+      setOnline(true);
+      const facts = [
+        ["Version", summary.version],
+        ["Default provider", summary.default_provider],
+        ["Auto providers", summary.auto_providers.join(", ")],
+        ["Free only", summary.free_only ? el("span", { class: "tag good", text: "on: never spends money" }) : el("span", { class: "tag warn", text: "off: may use paid offers" })],
+        ["Home storage", summary.storage || el("span", { class: "faint", text: "none (volumes stay on this machine)" })],
+        ["State directory", copyButton(summary.state_dir)],
+        ["Config file", summary.config_file ? copyButton(summary.config_file) : el("span", { class: "faint" }, "none · ", el("code", { text: "ncpt config init" }))],
+        ["Jobs recorded", compact(summary.total_jobs)],
+      ];
+      $("facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)]));
+      $("config").textContent = JSON.stringify(config, null, 2);
+      $("cli-list").replaceChildren(...CLI.flatMap(([cmd, what]) => [copyButton(cmd, el("code", { text: cmd })), el("span", { class: "muted", text: what })]));
+      markUpdated();
+    } catch (e) { handleError(e); }
+  }
+  $("copy-config").addEventListener("click", () => copy($("config").textContent));
+  $("cleanup").addEventListener("click", async () => {
+    const days = Math.max(0, Number($("cleanup-days").value) || 0);
+    if (!await confirmDialog("Clean up finished jobs?", `Releases provider resources of jobs that finished more than ${days} day(s) ago. Their history stays.`, "Clean up")) return;
+    try {
+      const { cleaned } = await api("cleanup?older_than_days=" + days, { method: "POST" });
+      toast(`Cleaned ${plural(cleaned.length, "job")}`);
+    } catch (e) { toast(e.message); }
+  });
+
+  // ---------------------------------------------------------------- Loops
+  async function loadPage(force = false) {
+    switch (state.page) {
+      case "overview": return loadOverview(force);
+      case "jobs": return loadJobs();
+      case "prices": return loadPrices(force);
+      case "providers": return loadProviders(force);
+      case "volumes": return loadVolumes(force);
+      case "settings": return loadSettings();
+    }
+  }
+  $("refresh").addEventListener("click", async () => {
+    const btn = $("refresh");
+    btn.classList.add("busy");
+    await loadPage(true);
+    btn.classList.remove("busy");
+    toast("Refreshed from providers");
+  });
+  // Fast pages poll every few seconds; pages that call provider APIs, once a minute.
+  setInterval(() => {
+    if (document.hidden) return;
+    if (state.page === "jobs") loadJobs();
+    else if (state.page === "overview") api("summary?days=" + state.range).then((s) => { state.summary = s; renderTiles(); renderActivity(); markUpdated(); setOnline(true); })
+      .then(() => api("jobs?limit=1000")).then((j) => { state.jobs = j; renderAttention(); }).catch(handleError);
+  }, 3000);
   setInterval(() => { if (!document.hidden && state.open) refreshDrawer(); }, 2000);
-  setInterval(() => { if (!document.hidden) refreshSlow(); }, 60000);
+  setInterval(() => { if (!document.hidden && ["overview", "providers", "volumes"].includes(state.page)) (state.page === "overview" ? loadOverview(false) : loadPage(false)); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadPage(); });
+
+  // Keyboard: / search, Esc closes, g+key jumps, r refreshes.
+  let gPressed = 0;
+  document.addEventListener("keydown", (e) => {
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || $("confirm").open;
+    if (e.key === "Escape") { if (state.open) closeJob(); else $("side").classList.remove("open"); return; }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "/") { e.preventDefault(); if (state.page !== "jobs") location.hash = "#/jobs"; setTimeout(() => $("search").focus(), 0); return; }
+    if (e.key === "r") { $("refresh").click(); return; }
+    if (e.key === "g") { gPressed = Date.now(); return; }
+    if (Date.now() - gPressed < 1200) {
+      const target = { o: "overview", j: "jobs", p: "prices", v: "volumes", s: "settings" }[e.key];
+      if (target) location.hash = "#/" + target;
+      gPressed = 0;
+    }
+  });
+
+  // ---------------------------------------------------------------- Start
+  renderRange();
+  renderActivityControls();
+  if (!token) setOnline(false, "This page needs the link printed by `ncpt dashboard`: it carries an access token. Open that link again.");
+  if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/overview");
+  state.page = "";
+  route();
 })();
 </script>
 </body>

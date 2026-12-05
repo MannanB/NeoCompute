@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 132" role="img" aria-label="NeoCompute NC monogram">
+  <title>NeoCompute</title>
+  <defs>
+    <linearGradient id="nc" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="185" y2="0">
+      <stop offset="0" stop-color="#9388FF"/>
+      <stop offset="0.5373" stop-color="#9388FF"/>
+      <stop offset="0.5373" stop-color="#6258E8"/>
+      <stop offset="1" stop-color="#6258E8"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#nc)" transform="matrix(1 0 -.43 1 57 16)" d="M0 100V0H23Q26 0 28 3L71.5 57.5Q75 62 75 56V3Q75 0 78 0H185L168 25H116Q102.2 25 102.2 39V61Q102.2 75 116 75H185L168 100H81Q78.5 100 76.3 97L27.2 35.4V100Z"/>
+</svg>

@@ -159,7 +159,7 @@ def request(srv, path, *, token="t0ken", method="GET", host=None):
 
 def test_dashboard_page_and_security(server):
     status, headers, body = request(server, "/", token=None)
-    assert status == 200 and b"<title>neocompute</title>" in body
+    assert status == 200 and b"<title>NeoCompute</title>" in body
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
     assert request(server, "/api/jobs", token=None)[0] == 401
     assert request(server, "/api/jobs", token="wrong")[0] == 401
@@ -195,5 +195,242 @@ def test_dashboard_api(server):
     local = next(p for p in providers if p["name"] == "local")
     assert local["available"] and local["offers"][0]["price_per_hour"] == 0
     assert json.loads(request(server, "/api/quotas")[2]) == []
+    usage = json.loads(request(server, "/api/usage?days=7")[2])
+    assert usage["days"] == 7
+    local_usage = next(p for p in usage["providers"] if p["provider"] == "local")
+    assert local_usage["connected"] and local_usage["jobs"] == summary["total_jobs"]
+    assert local_usage["list_usd"] == 0 and local_usage["paid_usd"] == 0 and local_usage["quotas"] == []
+    assert usage["totals"]["jobs"] == local_usage["jobs"]
     assert json.loads(request(server, "/api/volumes")[2]) == []
     assert request(server, "/api/jobs/job-missing")[0] == 404
+
+
+def test_a_provider_calling_exit_does_not_break_the_dashboard(server):
+    """Some provider SDKs call exit() on missing credentials (Kaggle does); the page must keep working."""
+    from neocompute.core.job import JobHandle
+    from neocompute.core.state import get_store
+    from neocompute.providers import register_provider
+    from neocompute.providers.local import LocalProvider
+
+    class Exiting(LocalProvider):
+        name = "exiting"
+
+        async def status(self, handle):
+            raise SystemExit(1)
+
+    register_provider("exiting", Exiting)
+    store = get_store(get_config().state_dir)
+    store.create_job("job-exits", provider="exiting", function="f")
+    store.mark_submitted("job-exits", JobHandle(job_id="job-exits", provider="exiting", provider_job_id="1", data={}))
+    server._last_refresh = 0.0
+    status, _, body = request(server, "/api/jobs")
+    assert status == 200 and any(j["job_id"] == "job-exits" for j in json.loads(body))
+    assert request(server, "/api/summary")[0] == 200
+
+
+def test_kaggle_without_credentials_raises_instead_of_exiting(monkeypatch):
+    pytest.importorskip("kaggle")
+    from kaggle.api.kaggle_api_extended import KaggleApi
+
+    from neocompute.errors import ConfigError
+    from neocompute.providers.kaggle import KaggleProvider
+
+    monkeypatch.setattr(KaggleApi, "authenticate", lambda self: exit(1))
+    with pytest.raises(ConfigError, match="Kaggle credentials not found"):
+        KaggleProvider()._client()
+
+
+# Overview, usage and prices (CLI and dashboard)
+
+
+@pytest.fixture
+def local_only(monkeypatch):
+    """Price comparison asks every ready provider; keep it to local so tests never reach real accounts."""
+    monkeypatch.setattr(admin, "available_providers", lambda: ["local"])
+
+
+def test_summary_range_and_daily_figures():
+    double.remote(1)
+    with pytest.raises(KeyError):
+        broken.remote()
+    s = admin.summary(days=7)
+    assert len(s["daily"]) == 7 and s["window"]["days"] == 7
+    w = s["window"]
+    assert w["jobs"] == 2 and w["succeeded"] == 1 and w["failed"] == 1 and w["success_rate"] == 0.5
+    assert w["list_usd"] == 0 and w["gpu_hours"] == 0 and w["hours"] > 0
+    today = s["daily"][-1]
+    assert today["succeeded"] == 1 and today["failed"] == 1 and today["cost_usd"] == 0 and today["hours"] > 0
+    assert admin.summary(days=0)["window"]["days"] == 1  # clamped
+    assert admin.list_jobs()[0]["cost_usd"] == 0
+
+
+def test_cli_overview_usage_and_status_without_id(local_only):
+    double.remote(2)
+    out = cli("overview").stdout
+    assert "jobs/day" in out and "Usage, last 14 days" in out and "local" in out
+    assert cli("status").stdout.count("jobs/day") == 1
+    data = json.loads(cli("overview", "--json", "--days", "7").stdout)
+    assert data["summary"]["window"]["jobs"] == 1 and data["usage"]["days"] == 7
+    usage = cli("usage", "--days", "7")
+    assert usage.exit_code == 0 and "Usage, last 7 days" in usage.stdout
+    assert json.loads(cli("usage", "--json").stdout)["totals"]["jobs"] == 1
+    assert cli("jobs", "--state", "bogus").exit_code == 1
+
+
+def test_cli_prices(local_only):
+    listing = cli("prices")
+    assert listing.exit_code == 0 and "CPU only" in listing.stdout
+    cpu = cli("prices", "cpu", "--hours", "3")
+    assert cpu.exit_code == 0 and "local" in cpu.stdout and "free" in cpu.stdout
+    data = json.loads(cli("prices", "cpu", "--json").stdout)
+    assert data["rows"][0]["provider"] == "local" and data["rows"][0]["your_usd"] == 0
+    missing = cli("prices", "H100")
+    assert missing.exit_code == 1 and "on offer: cpu" in missing.stderr
+    assert cli("prices", "cpu", "--sort", "nope").exit_code == 1
+
+
+def test_dashboard_prices_health_and_ranges(server, local_only):
+    assert json.loads(request(server, "/api/health")[2])["ok"] is True
+    data = json.loads(request(server, "/api/prices?gpu=cpu&hours=5")[2])
+    assert data["query"]["hours"] == 5 and data["rows"][0]["provider"] == "local"
+    assert data["choices"][0]["family"] == "cpu"
+    assert json.loads(request(server, "/api/prices")[2])["query"]["gpu"] == "cpu"
+    assert len(json.loads(request(server, "/api/summary?days=30")[2])["daily"]) == 30
+    assert request(server, "/api/summary?days=abc")[0] == 400
+    assert request(server, "/api/usage?days=nan")[0] == 400
+    assert request(server, "/api/jobs?limit=-5")[0] == 200
+
+
+def test_dashboard_cache_computes_once_for_concurrent_requests():
+    from neocompute.dashboard import _Cache
+
+    cache, calls = _Cache(), []
+
+    def slow_compute():
+        calls.append(1)
+        time.sleep(0.2)
+        return len(calls)
+
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(cache.get("k", 60, slow_compute))) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [1] * 5 and len(calls) == 1
+    assert cache.get("k", 60, slow_compute, force=True) == 2
+
+
+def test_time_in_a_provider_queue_is_not_usage():
+    """Kaggle queues kernels: waiting must not count as GPU hours, cost or allowance."""
+    from datetime import datetime, timedelta, timezone
+
+    from neocompute.core.job import JobHandle, JobState, JobStatus
+    from neocompute.core.resources import ComputeOffer, GPUOffer
+    from neocompute.core.state import get_store
+
+    store = get_store(get_config().state_dir)
+    gpu = ComputeOffer(provider="queued", name="t4", gpu=GPUOffer(type="T4", count=1), price_per_hour=1.0, quota="q")
+    store.create_job("job-queued", provider="queued", function="f", offer=gpu, timeout=7200, quota_name="q", quota_rate=1.0)
+    store.mark_submitted("job-queued", JobHandle(job_id="job-queued", provider="queued", provider_job_id="1", data={}))
+    an_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    store._update("job-queued", created_at=an_hour_ago)
+
+    queued = next(j for j in admin.list_jobs() if j["job_id"] == "job-queued")
+    assert queued["queued_seconds"] >= 3590 and queued["cost_usd"] == 0 and queued["duration_seconds"] == 0
+    assert admin.summary()["window"]["gpu_hours"] == 0
+
+    store.update_status("job-queued", JobStatus(state=JobState.RUNNING))
+    started = store.get_job("job-queued").started_at
+    assert started is not None
+    store.update_status("job-queued", JobStatus(state=JobState.RUNNING))
+    assert store.get_job("job-queued").started_at == started  # first sighting only
+
+    store.update_status("job-queued", JobStatus(state=JobState.SUCCEEDED))
+    done = store.get_job("job-queued")
+    assert done.runtime_seconds < 60 and done.consumed < 60 / 3600  # from when it started, not the hour queued
+
+    # Never seen running (queued, then finished between polls): the provider's lower bound, not the queue.
+    store.create_job("job-quick", provider="queued", function="f", offer=gpu, timeout=7200)
+    store._update("job-quick", created_at=an_hour_ago)
+    store.update_status("job-quick", JobStatus(state=JobState.SUCCEEDED, min_runtime_seconds=120))
+    assert store.get_job("job-quick").runtime_seconds == 120
+
+
+def test_kaggle_run_time_comes_from_its_log():
+    import asyncio
+
+    from neocompute.core.job import JobHandle
+    from neocompute.providers.kaggle import KaggleProvider
+
+    class Client:
+        def kernels_status(self, slug):
+            return type("R", (), {"status": "COMPLETE", "failure_message": None})()
+
+        def kernels_logs(self, slug):
+            return json.dumps([{"stream_name": "stdout", "time": 1.5, "data": "a"}, {"stream_name": "stdout", "time": 92.25, "data": "b"}])
+
+    provider = KaggleProvider()
+    provider._client = lambda: Client()
+    handle = JobHandle(job_id="job-k", provider="kaggle", provider_job_id="me/kernel", data={})
+    status = asyncio.run(provider.status(handle))
+    assert status.state.value == "succeeded" and status.min_runtime_seconds == 92.25 and status.runtime_seconds is None
+    Client.kernels_logs = lambda self, slug: "not json"
+    assert asyncio.run(provider.status(handle)).min_runtime_seconds is None
+
+
+def test_cli_init_and_bare_command(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv("NEOCOMPUTE_CONFIG", str(path))
+    result = cli("init")
+    assert result.exit_code == 0, result.stdout
+    assert path.exists() and "wrote" in result.stdout
+    assert "kaggle" in result.stdout and "ncpt login" in result.stdout
+    path.write_text('provider = "local"\n')
+    again = cli("init")
+    assert "left as is" in again.stdout and path.read_text() == 'provider = "local"\n'
+
+    bare = cli()
+    assert bare.exit_code == 0 and "dashboard" in bare.stdout and "prices" in bare.stdout
+
+
+def test_cli_logo_is_the_svg_mark():
+    from pathlib import Path
+
+    from neocompute import cli as cli_module
+
+    svg = (Path(__file__).parent.parent / "neocompute.svg").read_text()
+    assert cli_module.BRAND.lower() in svg.lower()
+    rows = cli_module._LOGO.splitlines()
+    assert len(rows) == 6 and max(len(r) for r in rows) <= 32
+    page = (Path(cli_module.__file__).parent / "dashboard" / "static" / "index.html").read_text()
+    assert cli_module.BRAND in page
+    assert cli_module.BRAND_LIGHT.lower() in svg.lower()
+    tones = cli_module._LOGO_TONES.splitlines()
+    assert [len(t) for t in tones] == [len(r) for r in rows] and set("".join(tones)) <= set("ncm ")
+    # The dashboard draws the same shape in the same two tones; regenerate it when the SVG changes.
+    import re
+
+    shape = re.search(r' d="([^"]+)"', svg).group(1)
+    assert f'd="{shape}"' in page
+    for stop in re.findall(r'<stop [^>]*/>', svg):
+        assert stop in page
+
+
+def test_dashboard_serves_its_font():
+    server = make_server(port=0, token="secret")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        host, port = server.server_address[:2]
+        with urllib.request.urlopen(f"http://{host}:{port}/fonts/manrope.woff2") as response:
+            assert response.headers["Content-Type"] == "font/woff2"
+            assert response.read(4) == b"wOF2"
+        with urllib.request.urlopen(f"http://{host}:{port}/") as response:
+            assert "font-src 'self'" in response.headers["Content-Security-Policy"]
+            assert "/fonts/manrope.woff2" in response.read().decode()
+        with pytest.raises(urllib.error.HTTPError) as missing:
+            urllib.request.urlopen(f"http://{host}:{port}/fonts/../__init__.py")
+        assert missing.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()

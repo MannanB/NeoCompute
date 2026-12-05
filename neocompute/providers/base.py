@@ -73,6 +73,14 @@ class Provider(ABC):
         """Usage per quota name in the current window, if the provider reports it."""
         return {}
 
+    async def billing(self) -> dict[str, float] | None:
+        """This billing period's account totals, if the provider reports them.
+
+        Keys: ``used_usd`` (metered), ``credits_usd`` (covered by credits of any kind) and
+        ``billed_usd`` (charged). Display only: quota decisions use ``live_usage``.
+        """
+        return None
+
     async def store(self) -> ProviderStore | None:
         """The provider's own persistent storage, if it has one jobs can use."""
         return None

@@ -294,7 +294,7 @@ def fake_ssh(home: Path, shims: Path):
         uv = instance_home / ".local" / "bin" / "uv"
         if not uv.exists():
             uv.parent.mkdir(parents=True)
-            _exe(uv, '#!/bin/sh\nshift 5\nexec python "$@"\n')  # drop: run --no-project --python X python
+            _exe(uv, '#!/bin/sh\nwhile [ "$1" != python ]; do shift; done\nshift\nexec python "$@"\n')  # skip `run --no-project --python X [--with R ...] python`
         env = _env(shims, {"HOME": str(instance_home)})
         proc = subprocess.run(["sh", "-c", command], env=env, capture_output=True, timeout=timeout)
         return proc.returncode, (proc.stdout + proc.stderr).decode()

@@ -6,6 +6,7 @@ From Python::
     nc.login("kaggle", token="KGAT_...")          # or username=..., key=... (legacy kaggle.json)
     nc.login("lightning", api_key="lit_sa_...")
     nc.login("thunder", token="...")
+    nc.login("ssh", host="user@192.168.1.20", password="...")  # password optional: keys work too
 
 From the shell, ``ncpt login <provider>`` asks for the same values.
 
@@ -20,6 +21,8 @@ them too:
 * Lightning AI: its SDK reads API keys only from ``LIGHTNING_API_KEY``, so
   the key is kept in ``<state_dir>/credentials.json`` and set in the
   environment when the provider is used.
+* SSH (a machine of your own): the address, user and optional password are
+  kept in ``<state_dir>/credentials.json``.
 
 Modal, Google Cloud and Colab sign in through their own tools (a browser
 flow), so ``login`` only says what to run. Every file written is readable
@@ -45,6 +48,7 @@ class Field:
     name: str
     prompt: str
     secret: bool = True
+    optional: bool = False  # may be left empty
 
 
 @dataclass(frozen=True)
@@ -207,6 +211,22 @@ def _thunder_present() -> str | None:
     return "~/.thunder/token" if (Path.home() / ".thunder" / "token").exists() else None
 
 
+# SSH
+
+
+def _ssh_save(values: dict[str, str]) -> LoginResult:
+    path = _store("ssh", values)
+    who = f"{values['user']}@" if values.get("user") else ""
+    auth = "password" if values.get("password") else "your SSH keys"
+    return LoginResult("ssh", f"Saved the SSH machine {who}{values['host']} (login with {auth}).", str(path))
+
+
+def _ssh_present() -> str | None:
+    if os.environ.get("NEOCOMPUTE_SSH_HOST"):
+        return "NEOCOMPUTE_SSH_HOST"
+    return "neocompute credentials file" if stored_credentials("ssh").get("host") else None
+
+
 # Sign-in through the provider's own tool
 
 
@@ -265,6 +285,18 @@ _PROVIDERS: dict[str, _Provider] = {
         ),
         _thunder_save,
         _thunder_present,
+    ),
+    "ssh": _Provider(
+        LoginMethod(
+            "ssh",
+            (
+                Field("host", "Machine address (host, user@host, host:port or an ~/.ssh/config alias)", secret=False),
+                Field("user", "SSH user (empty: from the address or ~/.ssh/config)", secret=False, optional=True),
+                Field("password", "SSH password (empty: use your SSH keys)", optional=True),
+            ),
+        ),
+        _ssh_save,
+        _ssh_present,
     ),
     "modal": _Provider(
         LoginMethod("modal", instructions="Modal signs in with its own command: run `modal token new`.", command="modal token new"),
@@ -331,9 +363,12 @@ def login(provider: str, **credentials: str) -> LoginResult:
             return LoginResult(provider, method.instructions or "")
         raise ConfigError(method.instructions or f"{provider} has no login")
     values = {k: str(v).strip() for k, v in credentials.items() if v is not None}
+    optional = {f.name for f in method.fields if f.optional}
+    values = {k: v for k, v in values.items() if v or k not in optional}  # an empty optional field is left out
     accepted = [tuple(f.name for f in method.fields), *method.alternatives]
     given = set(values)
-    if not any(given == set(names) for names in accepted):
+    required = {f.name for f in method.fields if not f.optional}
+    if not (required <= given <= {f.name for f in method.fields}) and not any(given == set(names) for names in accepted):
         unknown = given - {n for names in accepted for n in names}
         if unknown:
             raise TypeError(f"{provider} login got unexpected {', '.join(sorted(unknown))}")

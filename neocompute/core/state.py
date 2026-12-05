@@ -60,6 +60,7 @@ _ADDED_COLUMNS = {
     "call_id": "TEXT",
     "attempt": "INTEGER NOT NULL DEFAULT 1",
     "volumes_rw": "TEXT",  # no longer used; kept so older databases open unchanged
+    "started_at": "TEXT",
 }
 
 _ACTIVE_STATES = (JobState.SUBMITTING.value, JobState.PENDING.value, JobState.RUNNING.value)
@@ -85,6 +86,8 @@ class JobRecord(BaseModel):
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None = None
+    started_at: datetime | None = None
+    """When a provider first reported the job running; ``None`` while queued, or if never seen running."""
     call_id: str | None = None
     attempt: int = 1
 
@@ -165,13 +168,22 @@ class StateStore:
             "exit_code": status.exit_code,
             "message": status.message,
         }
+        if status.state is JobState.RUNNING:
+            record = self.get_job(job_id)
+            if record.started_at is None:
+                fields["started_at"] = _iso(_utcnow())
         if status.state.is_terminal:
             record = self.get_job(job_id)
             if record.finished_at is None:
                 now = _utcnow()
                 runtime = status.runtime_seconds
-                if runtime is None:  # unknown: count from creation, which includes queueing
-                    runtime = (now - record.created_at).total_seconds()
+                if runtime is None:
+                    # Unknown: count from when the job was first seen running (or the provider's lower
+                    # bound, if larger), so time spent in a provider's queue (Kaggle) isn't counted.
+                    # Known neither: from creation, which includes queueing.
+                    seen = (now - record.started_at).total_seconds() if record.started_at else None
+                    known = [v for v in (seen, status.min_runtime_seconds) if v is not None]
+                    runtime = max(known) if known else (now - record.created_at).total_seconds()
                 if record.timeout:
                     runtime = min(runtime, float(record.timeout))
                 fields["runtime_seconds"] = runtime

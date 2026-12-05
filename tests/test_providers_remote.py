@@ -228,7 +228,7 @@ class FakeKaggleApi:
         script = Path(folder, meta["code_file"]).read_text()
         log = self.workdir / f"{meta['title']}.log"
         proc = _run_script(script, log)
-        self.kernels[meta["id"]] = {"proc": proc, "meta": meta, "timeout": timeout, "acc": acc, "log": log}
+        self.kernels[meta["id"]] = {"proc": proc, "meta": meta, "timeout": timeout, "acc": acc, "log": log, "started": time.time()}
         return SimpleNamespace(error=None, url=f"https://kaggle.example/{meta['id']}")
 
     def kernels_status(self, ref):
@@ -243,8 +243,12 @@ class FakeKaggleApi:
         return ([], "")
 
     def kernels_logs(self, ref):
-        text = self.kernels[ref]["log"].read_text()
-        return json.dumps([{"stream_name": "stdout", "time": 0, "data": text}])
+        kernel = self.kernels[ref]
+        # Like Kaggle: each entry's time is seconds since the kernel started.
+        elapsed = (kernel.get("ended") or time.time()) - kernel["started"]
+        if kernel["proc"].poll() is not None:
+            kernel.setdefault("ended", time.time())
+        return json.dumps([{"stream_name": "stdout", "time": round(elapsed, 3), "data": kernel["log"].read_text()}])
 
     def kernels_delete(self, ref, no_confirm=False):
         proc = self.kernels.pop(ref)["proc"]
@@ -383,6 +387,28 @@ def test_modal_live_usage(tmp_path, monkeypatch):
     # Already billed this month: the free credit is gone, whatever the metered figure.
     fake_workspace(SimpleNamespace(metered_cost=Decimal("31"), billed_cost=Decimal("1"), adjustments={"Credits": Decimal("-30")}))
     assert asyncio.run(modal_provider(tmp_path).live_usage())["modal_credits"] >= 30
+
+
+def test_modal_billing_reports_credits_beyond_the_plan_credit(tmp_path, monkeypatch):
+    import modal
+
+    summary = SimpleNamespace(
+        metered_cost=Decimal("100.96"), billed_cost=Decimal("0"),
+        adjustments={"Credits": Decimal("-100.51"), "Free Storage": Decimal("-0.45"), "Plan Cost": Decimal("0")},
+    )
+    calls = []
+    billing = SimpleNamespace(summary=SimpleNamespace(aio=lambda: calls.append(1) or asyncio.sleep(0, summary)))
+    monkeypatch.setattr(modal.Workspace, "from_context", lambda **_: SimpleNamespace(billing=billing))
+    provider = modal_provider(tmp_path)
+
+    async def both():
+        return await provider.billing(), await provider.live_usage()
+
+    info, usage = asyncio.run(both())
+    assert info == {"used_usd": pytest.approx(100.51), "credits_usd": pytest.approx(100.51), "billed_usd": 0.0}
+    # The quota still counts only the plan credit, so free_only stays conservative.
+    assert usage["modal_credits"] == pytest.approx(100.51)
+    assert len(calls) == 1  # one billing fetch serves both
 
 
 def test_modal_app_name_tracks_environment(tmp_path):

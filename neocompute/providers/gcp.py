@@ -52,6 +52,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from neocompute.core import bundle
@@ -300,7 +301,7 @@ def build_batch_job(request: dict[str, Any]) -> Any:
     )
 
 
-def task_script(bootstrap_script: str, python_version: str) -> str:
+def task_script(bootstrap_script: str, python_version: str, requirements: Iterable[str] = ()) -> str:
     """Shell for the Batch task: install uv, then run the bootstrap with the requested Python."""
     marker = "NEOCOMPUTE_BOOTSTRAP_EOF"
     if marker in bootstrap_script:
@@ -311,7 +312,7 @@ def task_script(bootstrap_script: str, python_version: str) -> str:
         'WORK="$(mktemp -d)" && cd "$WORK"\n'
         'command -v "$HOME/.local/bin/uv" >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh\n'
         f"cat > bootstrap.py <<'{marker}'\n{bootstrap_script}\n{marker}\n"
-        f'exec "$HOME/.local/bin/uv" run --no-project --python {python_version} python bootstrap.py\n'
+        f'exec "$HOME/.local/bin/uv" run --no-project --python {python_version}{bootstrap.uv_with(requirements)} python bootstrap.py\n'
     )
 
 
@@ -515,9 +516,10 @@ class GcpProvider(Provider):
         await asyncio.to_thread(storage._prepare)
         await asyncio.gather(*(storage.put(f"{prefix}/{name}", data) for name, data in files.items()))
         runtime = await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
+        requirements = bundle.requirements(workload, storage.remote_requirements())
         script = bootstrap.render(
             python_version=workload.image.python_version,
-            requirements=bundle.requirements(workload, storage.remote_requirements()),
+            requirements=requirements,
             runtime_url=runtime.url,
             runtime_sha256=runtime.sha256,
             job_url=storage.url_for(prefix),
@@ -532,7 +534,7 @@ class GcpProvider(Provider):
             "boot_disk_gb": self.boot_disk_gb,
             "service_account": self.service_account,
             "timeout": workload.resources.timeout,
-            "script": task_script(script, workload.image.python_version),
+            "script": task_script(script, workload.image.python_version, requirements),
             "env": {"PYTHONUNBUFFERED": "1", **workload.env, **storage.remote_secrets(), **workload.secrets},
         }
         try:

@@ -21,6 +21,7 @@ AUTO = "auto"
 
 _registry: dict[str, type[Provider] | str] = {
     "local": "neocompute.providers.local:LocalProvider",
+    "ssh": "neocompute.providers.ssh:SshProvider",
     "kaggle": "neocompute.providers.kaggle:KaggleProvider",
     "modal": "neocompute.providers.modal:ModalProvider",
     "huggingface": "neocompute.providers.huggingface:HuggingFaceProvider",

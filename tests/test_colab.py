@@ -89,7 +89,7 @@ class FakeColab:
         shims = tmp / "shims"
         shims.mkdir()
         _exe(shims / "python", f'#!/bin/sh\nexec "{sys.executable}" -I "$@"\n')
-        _exe(shims / "uv", '#!/bin/sh\nshift 5\nexec python "$@"\n')  # run --no-project --python X python
+        _exe(shims / "uv", '#!/bin/sh\nwhile [ "$1" != python ]; do shift; done\nshift\nexec python "$@"\n')  # skip `run --no-project --python X [--with R ...] python`
         _exe(
             shims / "timeout",
             "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in --*) shift;; *) break;; esac; done\nshift\nexec \"$@\"\n",
@@ -277,6 +277,7 @@ def test_run_script_records_exit_code():
     script = run_script(600, "3.12")
     assert "timeout --signal=TERM --kill-after=30 600" in script
     assert "--python 3.12 python bootstrap.py" in script and "mv exit_code.tmp exit_code" in script
+    assert "--python 3.12 --with 'pkg>=1' python bootstrap.py" in run_script(600, "3.12", ["pkg>=1"])
 
 
 # The CLI wrapper, against a stand-in `colab` binary

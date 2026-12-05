@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import typer
-from rich.console import Console
+from rich.console import Console, Group
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from neocompute import __version__, admin
 from neocompute.config import config_path, configure, get_config
@@ -26,7 +27,7 @@ from neocompute.errors import ComputeError, JobNotFoundError
 app = typer.Typer(
     name="ncpt",
     help="Manage jobs, quotas, volumes and the dashboard.",
-    no_args_is_help=True,
+    invoke_without_command=True,
     add_completion=False,
     rich_markup_mode="rich",
 )
@@ -38,13 +39,56 @@ app.add_typer(config_app, name="config")
 console = Console()
 err = Console(stderr=True)
 
-_STATE_STYLE = {
+BRAND = "#6258e8"
+"""The neocompute violet: the C of the mark in ``neocompute.svg``, and the highlight color."""
+BRAND_LIGHT = "#9388ff"
+"""The lighter tone: the N of the mark."""
+
+_LOGO = """\
+     ████     ████████████▀
+    █████▄   ████▀▀▀▀▀▀▀▀
+   ███▀███▄ ███▀
+  ███▀  ███▄██▀
+ ▄██▀   ▀████▀█▄▄▄▄▄▄▄▄
+▄███     ███▀████████▀"""
+_LOGO_TONES = """\
+     nnnn     nnncccccccccc
+    nnnnnn   nnnccccccccc
+   nnnnnnnn nnnn
+  nnnn  nnnnnnm
+ nnnn   nnnnnmccccccccc
+nnnn     nnnmccccccccc"""
+"""Per character of ``_LOGO``: ``n`` the N's tone, ``c`` the C's, ``m`` an N pixel above a C pixel."""
+
+
+def _logo() -> Text:
+    tone = {"n": BRAND_LIGHT, "c": BRAND, "m": f"{BRAND_LIGHT} on {BRAND}"}
+    logo = Text()
+    for chars, tones in zip(_LOGO.splitlines(), _LOGO_TONES.splitlines()):
+        for char, key in zip(chars, tones):
+            logo.append(char, style=tone.get(key, ""))
+        logo.append("\n")
+    logo.rstrip()
+    return logo
+
+
+def _banner() -> None:
+    """The NC mark and version, on an interactive terminal only (never in piped output)."""
+    if not console.is_terminal:
+        return
+    console.print(_logo(), highlight=False)
+    console.print(
+        Text.assemble(("Neo", f"bold italic {BRAND_LIGHT}"), ("Compute ", f"bold italic {BRAND}"), (__version__, "dim"), ("  ·  run Python on any GPU, free compute first", "dim"))
+    )
+    console.print()
+
+_STATE_STYLE: dict[str, str] = {
     "succeeded": "green",
     "failed": "red",
     "cancelled": "yellow",
     "running": "cyan",
-    "pending": "blue",
-    "submitting": "blue",
+    "pending": BRAND,
+    "submitting": BRAND,
 }
 
 
@@ -92,8 +136,295 @@ def _fail(message: str, code: int = 1) -> None:
     raise typer.Exit(code)
 
 
+_STATES = ("submitting", "pending", "running", "succeeded", "failed", "cancelled")
+_SPARKS = "▁▂▃▄▅▆▇█"
+
+
+def _money(value: float | None, exact: bool = False) -> str:
+    if value is None:
+        return "-"
+    if value == 0:
+        return "$0"
+    if value < 0.01:
+        return f"${value:.4f}" if exact else "<$0.01"
+    if exact and value < 1:
+        return f"${value:.3f}"
+    return f"${value:,.2f}" if value < 1000 else f"${value:,.0f}"
+
+
+def _rate(value: float | None) -> str:
+    return "unknown" if value is None else "free" if value == 0 else f"{_money(value, exact=True)}/h"
+
+
+def _hours(value: float | None) -> str:
+    if value is None:
+        return "-"
+    if value >= 10:
+        return f"{value:,.0f}h"
+    if value >= 1:
+        return f"{value:.1f}h"
+    if value * 60 >= 1:
+        return f"{value * 60:.0f}m"
+    return "<1m" if value > 0 else "0h"
+
+
+def _bar(fraction: float, width: int = 20, style: str = BRAND) -> Text:
+    """A horizontal meter: ``fraction`` of ``width`` cells filled."""
+    fraction = min(max(fraction, 0.0), 1.0)
+    filled = round(fraction * width)
+    if fraction > 0 and filled == 0:
+        filled = 1
+    return Text.assemble(("━" * filled, style), ("─" * (width - filled), "bright_black"))
+
+
+def _spark(values: list[float]) -> str:
+    peak = max(values, default=0)
+    if peak <= 0:
+        return _SPARKS[0] * len(values)
+    return "".join(_SPARKS[0] if v <= 0 else _SPARKS[min(len(_SPARKS) - 1, max(1, round(v / peak * (len(_SPARKS) - 1))))] for v in values)
+
+
+def _watch(build: Any, interval: float, title: str) -> None:
+    """Redraw ``build()`` every ``interval`` seconds until Ctrl+C."""
+    from rich.live import Live
+
+    interval = max(interval, 0.5)
+    try:
+        with Live(build(), console=console, refresh_per_second=4, screen=False) as live:
+            while True:
+                time.sleep(interval)
+                stamp = Text(f"\n{title} · refreshed {datetime.now():%H:%M:%S} · every {interval:g}s · Ctrl+C to stop", style="dim")
+                live.update(Group(build(), stamp))
+    except KeyboardInterrupt:
+        pass
+
+
+def _jobs_table(rows: list[dict[str, Any]]) -> Table:
+    table = Table(box=None, header_style="bold dim", pad_edge=False)
+    for column in ("JOB", "FUNCTION", "PROVIDER", "STATE", "DURATION", "COST", "CREATED"):
+        table.add_column(column, justify="right" if column in ("DURATION", "COST") else "left", no_wrap=column != "FUNCTION")
+    for job in rows:
+        attempt = f" [dim]#{job['attempt']}[/]" if job["attempt"] > 1 else ""
+        where = escape(job["provider"]) + (f"[dim]/{escape(job['offer'])}[/]" if job["offer"] else "")
+        cost = job.get("cost_usd")
+        table.add_row(
+            job["job_id"] + attempt,
+            escape(job["function"] or "-"),
+            where,
+            _state(job),
+            f"[dim]queued {_duration(job['queued_seconds'])}[/]" if job.get("queued_seconds") is not None else _duration(job["duration_seconds"]),
+            "[dim]free[/]" if cost == 0 else _money(cost),
+            _ago(job["created_at"]),
+        )
+    return table
+
+
+def _quotas_table(rows: list[dict[str, Any]]) -> Table:
+    table = Table(box=None, header_style="bold dim", pad_edge=False)
+    for column in ("PROVIDER", "ALLOWANCE", "", "LEFT", "OF", "HELD", "RESETS", "SOURCE"):
+        table.add_column(column, justify="right" if column in ("LEFT", "OF", "HELD") else "left", no_wrap=True)
+    for q in rows:
+        fmt = (lambda v: f"{v:.1f}h") if q["unit"] == "gpu_hours" else (lambda v: _money(v))
+        if q.get("covered_by_credits") is not None:  # credits still cover the whole bill; the provider doesn't say what's left
+            table.add_row(q["provider"], "credits", _bar(1.0, 16, "green"), "[green]covering[/]", "", "",
+                          (q.get("resets_at") or "-")[:10], f"[dim]{_money(q['covered_by_credits'])} this month, $0 billed[/]")
+            continue
+        taken = (q["used"] + q["reserved"]) / q["limit"] if q["limit"] else 1.0
+        style = "red" if taken >= 0.9 else "yellow" if taken >= 0.75 else BRAND
+        when = q.get("expires_at") or q.get("resets_at")
+        label = "expires " if q.get("expires_at") else ""
+        name = q["name"].removeprefix(q["provider"] + "_").replace("_", " ")
+        table.add_row(
+            q["provider"],
+            name,
+            _bar(taken, 16, style),
+            f"[bold]{fmt(q['remaining'])}[/]",
+            fmt(q["limit"]),
+            fmt(q["reserved"]) if q["reserved"] else "[dim]-[/]",
+            label + (when[:10] if when else ("rolling 7d" if q.get("period") == "rolling_7d" else "-")),
+            f"[dim]{q['source']}[/]",
+        )
+    return table
+
+
+def _allowances(usage: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every provider's allowance rows, marking credit allowances whose credits still cover the whole bill."""
+    rows = []
+    for p in usage["providers"]:
+        billing = p.get("billing") or {}
+        covered = billing.get("billed_usd", 1) <= 0.005 and billing.get("credits_usd", 0) > 0
+        for q in p["quotas"]:
+            if covered and q["unit"] == "usd" and q["source"] == "provider" and q["used"] > q["limit"]:
+                q = {**q, "covered_by_credits": billing["credits_usd"]}
+            rows.append(q)
+    return rows
+
+
+def _usage_table(data: dict[str, Any]) -> Any:
+    rows = [p for p in data["providers"] if p["jobs"] or p["connected"]]
+    if not rows:
+        return Text("No providers connected. Run `ncpt login` to set one up.", style="dim")
+    table = Table(box=None, header_style="bold dim", pad_edge=False, title=f"Usage, last {data['days']:g} days", title_justify="left", title_style="bold")
+    for column in ("PROVIDER", "JOBS", "RUNNING", "FAILED", "HOURS", "GPU H", "LIST COST", "", "PAID"):
+        table.add_column(column, justify="left" if column in ("PROVIDER", "") else "right", no_wrap=True)
+    peak = max((p["list_usd"] for p in rows), default=0)
+    for p in rows:
+        mark = "[green]●[/]" if p["connected"] else "[dim]○[/]"
+        cost = "[dim]free[/]" if p["jobs"] and p["list_usd"] == 0 and not p["unknown_cost_jobs"] else _money(p["list_usd"]) + ("+" if p["unknown_cost_jobs"] else "")
+        table.add_row(
+            f"{mark} {p['provider']}",
+            str(p["jobs"]),
+            f"[cyan]{p['running']}[/]" if p["running"] else "[dim]0[/]",
+            f"[red]{p['failed']}[/]" if p["failed"] else "[dim]0[/]",
+            _hours(p["hours"]),
+            _hours(p["gpu_hours"]) if p["gpu_hours"] else "[dim]-[/]",
+            cost,
+            _bar(p["list_usd"] / peak, 10) if peak else Text(""),
+            _money(p["paid_usd"]) if p["paid_usd"] > 0.005 else "[dim]$0[/]",
+        )
+    t = data["totals"]
+    if len(rows) > 1:
+        table.add_section()
+        table.add_row("[bold]total[/]", str(t["jobs"]), str(t["running"]), str(t["failed"]), _hours(t["hours"]), _hours(t["gpu_hours"]), _money(t["list_usd"]), "", _money(t["paid_usd"]))
+    return table
+
+
+def _overview(summary: dict[str, Any], usage: dict[str, Any], jobs: list[dict[str, Any]]) -> Any:
+    w = summary["window"]
+    days = summary["daily"]
+    parts: list[Any] = []
+    header = Text.assemble(
+        ("neocompute ", "bold"), (summary["version"], "dim"),
+        ("  ·  default ", "dim"), summary["default_provider"],
+        ("  ·  free only ", "dim"), ("on", "green") if summary["free_only"] else ("off", "yellow"),
+        ("  ·  last ", "dim"), f"{w['days']} days",
+    )  # fmt: skip
+    parts.append(header)
+
+    def stat(label: str, value: str, note: str = "") -> Text:
+        return Text.assemble((label + "\n", "dim"), (value, "bold"), (f"  {note}" if note else "", "dim"))
+
+    finished = w["succeeded"] + w["failed"]
+    rate = "-" if w["success_rate"] is None else f"{w['success_rate'] * 100:.0f}%"
+    grid = Table.grid(padding=(0, 4))
+    for _ in range(5):
+        grid.add_column()
+    grid.add_row(
+        stat("jobs", str(w["jobs"]), f"{w['active']} active"),
+        stat("success", rate, f"{w['failed']} failed of {finished}" if finished else ""),
+        stat("GPU hours", _hours(w["gpu_hours"]), f"{_hours(w['hours'])} total"),
+        stat("spend (list)", _money(w["list_usd"]), f"{_money(usage['totals']['paid_usd'])} paid"),
+        stat("running now", str(summary["running"])),
+    )
+    parts += [Text(), grid, Text()]
+
+    totals = [d["succeeded"] + d["failed"] + d["other"] for d in days]
+    spark = Text.assemble(("jobs/day  ", "dim"), (_spark(totals), BRAND), (f"  peak {max(totals, default=0)}", "dim"))
+    failed_days = "".join("▔" if d["failed"] else " " for d in days)
+    parts.append(spark)
+    if any(d["failed"] for d in days):
+        parts.append(Text.assemble(("          ", ""), (failed_days, "red"), ("  days with failures", "dim")))
+    parts.append(Text(f"          {days[0]['date'][5:]}{' ' * max(0, len(days) - 10)}{days[-1]['date'][5:]}", style="dim"))
+    parts.append(Text())
+
+    parts.append(_usage_table(usage))
+    quotas = _allowances(usage)
+    if quotas:
+        parts += [Text(), Text("Free allowances", style="bold"), _quotas_table(quotas)]
+
+    active = [j for j in jobs if j["state"] in ("submitting", "pending", "running")]
+    if active:
+        parts += [Text(), Text(f"Running now ({len(active)})", style="bold"), _jobs_table(active[:10])]
+    since = datetime.now(timezone.utc) - timedelta(days=min(w["days"], 7))
+    failures = [j for j in jobs if j["state"] == "failed" and datetime.fromisoformat(j["created_at"]) >= since][:5]
+    if failures:
+        parts += [Text(), Text("Recent failures", style="bold")]
+        for j in failures:
+            parts.append(Text.from_markup(
+                f"  [red]✗[/] {escape(j['function'] or '-')} [dim]{j['job_id']} on {escape(j['provider'])} · {_ago(j['created_at'])}[/]"
+                + (f"\n    [dim]{escape((j['message'] or j['failure'] or '')[:160])}[/]" if j["message"] or j["failure"] else "")
+            ))
+        parts.append(Text("  ncpt status ID for details, ncpt logs ID for output", style="dim"))
+    return Group(*parts)
+
+
+def _choices_table(data: dict[str, Any]) -> Any:
+    if not data["choices"]:
+        return Text("No offers: no provider is set up here. Run `ncpt login`.", style="dim")
+    table = Table(box=None, header_style="bold dim", pad_edge=False, title="Hardware on offer", title_justify="left", title_style="bold")
+    for column in ("MODEL", "FROM", "OFFERS", "GPU COUNTS", "PROVIDERS"):
+        table.add_column(column, justify="right" if column in ("FROM", "OFFERS") else "left", no_wrap=column != "PROVIDERS")
+    for c in data["choices"]:
+        price = c["min_per_gpu_hour"]
+        unit = "/h" if c["family"] == "cpu" else "/GPU·h"
+        table.add_row(
+            "CPU only" if c["family"] == "cpu" else c["family"],
+            "-" if price is None else "[green]free[/]" if price == 0 else _money(price, exact=True) + f"[dim]{unit}[/]",
+            str(c["offers"]),
+            ", ".join(f"{n}×" for n in c["counts"]) or "-",
+            ", ".join(c["providers"]),
+        )
+    return table
+
+
+_TIERS = {"free": "[green]free[/]", "free quota": "[green]free allowance[/]", "credits": "[cyan]credits[/]", "paid": "paid", "unknown": "[yellow]price unknown[/]"}
+
+
+def _prices_table(data: dict[str, Any], sort: str) -> Any:
+    q = data["query"]
+    gpu = q["gpu"] != "cpu"
+    rows = data["rows"]
+    hours = q["hours"]
+    if not rows:
+        hint = " Lower --cpu/--memory, or" if q["cpu"] or q["memory"] else ""
+        return Text(f"No offers match.{hint} Run `ncpt prices` to see what's on offer.", style="yellow")
+    key = {"auto": "per_gpu_hour_usd" if gpu else "hourly_usd", "hour": "hourly_usd", "gpu-hour": "per_gpu_hour_usd", "yours": "your_usd"}[sort]
+    if key == "per_gpu_hour_usd" and not gpu:
+        key = "hourly_usd"
+    rows = sorted(rows, key=lambda r: (not r["available"], r[key] is None, r[key] or 0))
+    peak = max((r[key] or 0 for r in rows), default=0)
+    what = "CPU only" if not gpu else q["gpu"] + (f" ×{q['gpu_count']}" if q["gpu_count"] else "")
+    title = f"{what} · {_hours(hours)} run · sorted by {key.replace('_usd', '').replace('_', ' ')}"
+    table = Table(box=None, header_style="bold dim", pad_edge=False, title=title, title_justify="left", title_style="bold")
+    columns = ["PROVIDER / OFFER", "GPUS" if gpu else None, "VCPU", "MEM", "PER HOUR", "PER GPU·H" if gpu else None, "", f"LIST {_hours(hours)}", f"YOU PAY {_hours(hours)}", "NOTES"]
+    for column in [c for c in columns if c is not None]:
+        table.add_column(column, justify="left" if column in ("PROVIDER / OFFER", "", "NOTES", "GPUS") else "right", no_wrap=column != "NOTES")
+    for r in rows:
+        notes = [_TIERS.get(r["tier"], r["tier"])]
+        if r["covered_hours"]:
+            notes.append(f"[dim]{_hours(r['covered_hours'])} covered[/]")
+        if not r["available"]:
+            notes = [f"[red]unavailable[/] [dim]{escape(r['unavailable_reason'] or '')}[/]"]
+        elif r["free_only_blocks"]:
+            notes.append("[yellow]blocked by free_only[/]")
+        if not r["in_auto"]:
+            notes.append("[dim]not in auto[/]")
+        value = r[key]
+        cells = [
+            f"[bold]{escape(r['provider'])}[/] [dim]/[/] {escape(r['offer'])}",
+            (f"{r['gpu_count']}× {r['vram_gb']:g}GB" if r["vram_gb"] else f"{r['gpu_count']}×") if gpu else None,
+            f"{r['cpu']:g}" if r["cpu"] else "-",
+            f"{r['memory_gb']:g}G" if r["memory_gb"] else "-",
+            _rate(r["hourly_usd"]) + ("*" if r["metered"] else ""),
+            _money(r["per_gpu_hour_usd"], exact=True) if gpu else None,
+            _bar(value / peak, 14, BRAND if r["available"] else "bright_black") if peak and value is not None else Text("free" if value == 0 else "", style="green"),
+            _money(r["list_usd"]),
+            f"[bold]{_money(r['your_usd'])}[/]" if r["your_usd"] is not None
+            else f"[yellow]only {_hours(r['covered_hours'])}[/]" if r["covered_hours"] else "[dim]-[/]",
+            " ".join(notes),
+        ]
+        table.add_row(*[c for c in cells if c is not None])
+    parts: list[Any] = [table]
+    if any(r["metered"] for r in rows):
+        parts.append(Text("* usage-billed: priced for --cpu and --memory (1 each if not given)", style="dim"))
+    if data["free_only"] and any(r["free_only_blocks"] for r in rows):
+        parts.append(Text("free_only is on: the scheduler won't use paid offers.", style="dim"))
+    return Group(*parts)
+
+
 @app.callback()
 def _main(
+    ctx: typer.Context,
     state_dir: Optional[Path] = typer.Option(None, "--state-dir", help="State directory (default ~/.neocompute)."),
     provider: Optional[str] = typer.Option(None, "--provider", "-p", help="Default provider for this command."),
 ) -> None:
@@ -104,12 +435,42 @@ def _main(
         overrides["provider"] = provider
     if overrides:
         configure(**overrides)
+    if ctx.invoked_subcommand is None:
+        _banner()
+        console.print(ctx.get_help())
+        raise typer.Exit()
 
 
 @app.command()
 def version() -> None:
     """Show the neocompute version."""
-    console.print(f"neocompute {__version__}")
+    if console.is_terminal:
+        _banner()
+    else:
+        console.print(f"neocompute {__version__}")
+
+
+@app.command()
+def init() -> None:
+    """Get started: write a config file if there is none, then show what to log in to."""
+    _banner()
+    path = config_path()
+    if path.exists():
+        console.print(f"Config: {escape(str(path))} [dim](already there, left as is)[/]", soft_wrap=True)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_TEMPLATE, encoding="utf-8")
+        console.print(f"Config: wrote {escape(str(path))}", soft_wrap=True)
+    console.print()
+    login(provider=None, force=False)
+    console.print()
+    console.print(f"[bold {BRAND}]Next[/]")
+    for command, what in (
+        ("ncpt login kaggle", "log in to a provider (any name from the list above)"),
+        ("ncpt prices T4", "compare what a GPU costs on every provider you have"),
+        ("ncpt dashboard", "watch jobs, allowances and prices in the browser"),
+    ):
+        console.print(f"  [{BRAND}]{command:<18}[/] [dim]{what}[/]")
 
 
 @app.command()
@@ -119,31 +480,42 @@ def jobs(
     function: Optional[str] = typer.Option(None, help="Only this function (as 'app.function')."),
     limit: int = typer.Option(25, "--limit", "-n"),
     refresh: bool = typer.Option(True, help="Ask providers about unfinished jobs first."),
+    watch: bool = typer.Option(False, "--watch", "-w", help="Keep the list on screen, refreshed, until Ctrl+C."),
+    interval: float = typer.Option(3.0, help="Seconds between refreshes with --watch."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """List recent jobs."""
-    if refresh:
-        _run(admin.refresh_unfinished())
-    rows = admin.list_jobs(state=state, provider=provider, function=function, limit=limit)
+    if state is not None and state not in _STATES:
+        _fail(f"unknown state {state!r}; expected one of: {', '.join(_STATES)}")
+
+    def build() -> Any:
+        if refresh:
+            _run(admin.refresh_unfinished())
+        rows = admin.list_jobs(state=state, provider=provider, function=function, limit=limit)
+        if not rows:
+            return Text("No jobs match." if state or provider or function else "No jobs yet.", style="dim")
+        return _jobs_table(rows)
+
     if as_json:
-        _print_json(rows)
+        if refresh:
+            _run(admin.refresh_unfinished())
+        _print_json(admin.list_jobs(state=state, provider=provider, function=function, limit=limit))
         return
-    if not rows:
-        console.print("[dim]No jobs yet.[/]")
+    if watch:
+        _watch(build, interval, title="jobs")
         return
-    table = Table(box=None, header_style="bold dim")
-    for column in ("JOB", "FUNCTION", "PROVIDER", "STATE", "DURATION", "CREATED"):
-        table.add_column(column)
-    for job in rows:
-        attempt = f" [dim]#{job['attempt']}[/]" if job["attempt"] > 1 else ""
-        where = job["provider"] + (f"[dim]/{job['offer']}[/]" if job["offer"] else "")
-        table.add_row(job["job_id"] + attempt, job["function"] or "-", where, _state(job), _duration(job["duration_seconds"]), _ago(job["created_at"]))
-    console.print(table)
+    console.print(build())
 
 
 @app.command()
-def status(identifier: str = typer.Argument(..., help="A job id or call id."), as_json: bool = typer.Option(False, "--json")) -> None:
-    """Show one job, refreshed from its provider, with every attempt of its call."""
+def status(
+    identifier: Optional[str] = typer.Argument(None, help="A job id or call id; omit for the overview."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show one job, refreshed from its provider, with every attempt of its call. Without an id: the overview."""
+    if identifier is None:
+        overview(days=14, watch=False, interval=5.0, as_json=as_json)
+        return
     try:
         detail = _run(admin.job_detail(identifier))
     except JobNotFoundError:
@@ -160,7 +532,10 @@ def status(identifier: str = typer.Argument(..., help="A job id or call id."), a
     table.add_row("state", _state(detail))
     if detail.get("message"):
         table.add_row("message", detail["message"])
-    table.add_row("duration", _duration(detail["duration_seconds"]))
+    if detail.get("queued_seconds") is not None:
+        table.add_row("queued", f"{_duration(detail['queued_seconds'])} [dim](not counted as usage)[/]")
+    else:
+        table.add_row("ran for", _duration(detail["duration_seconds"]))
     if detail.get("quota"):
         used = detail["consumed"] if detail["consumed"] is not None else detail["reserved"]
         table.add_row("quota", f"{detail['quota']}: {used:.3f}")
@@ -311,7 +686,10 @@ def login(
         raise typer.Exit(1)
     if method.url:
         console.print(f"Get one at {escape(method.url)}")
-    values = {f.name: typer.prompt(f.prompt, hide_input=f.secret) for f in method.fields}
+    values = {
+        f.name: typer.prompt(f.prompt, hide_input=f.secret, **({"default": "", "show_default": False} if f.optional else {}))
+        for f in method.fields
+    }
     try:
         result = lg.login(provider, **values)
     except (ValueError, TypeError, ComputeError) as exc:
@@ -332,14 +710,7 @@ def quotas(as_json: bool = typer.Option(False, "--json")) -> None:
     if not rows:
         console.print("[dim]No quota-tracked providers are set up.[/]")
         return
-    table = Table(box=None, header_style="bold dim")
-    for column in ("PROVIDER", "QUOTA", "USED", "HELD", "LEFT", "OF", "RESETS", "SOURCE"):
-        table.add_column(column)
-    for q in rows:
-        unit = "h" if q["unit"] == "gpu_hours" else "$"
-        fmt = (lambda v: f"{v:.2f}h") if unit == "h" else (lambda v: f"${v:.2f}")
-        table.add_row(q["provider"], q["name"], fmt(q["used"]), fmt(q["reserved"]), fmt(q["remaining"]), fmt(q["limit"]), (q["resets_at"] or "-")[:16], q["source"])
-    console.print(table)
+    console.print(_quotas_table(rows))
 
 
 @app.command()
@@ -374,6 +745,92 @@ def plan(
 
 
 @app.command()
+def overview(
+    days: int = typer.Option(14, "--days", "-d", help="Range for counts, hours and spend.", min=1, max=366),
+    watch: bool = typer.Option(False, "--watch", "-w", help="Keep it on screen, refreshed, until Ctrl+C."),
+    interval: float = typer.Option(5.0, help="Seconds between refreshes with --watch."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Everything at a glance: jobs, success rate, spend, free allowances, running jobs and recent failures."""
+    if as_json:
+        _run(admin.refresh_unfinished())
+        _print_json({"summary": admin.summary(days=days), "usage": _run(admin.usage_overview(days))})
+        return
+    usage_cache: dict[str, Any] = {}
+
+    def build() -> Any:
+        _run(admin.refresh_unfinished())
+        now = time.monotonic()
+        if not usage_cache or now - usage_cache["at"] > 60:  # provider billing APIs: at most once a minute
+            usage_cache.update(at=now, value=_run(admin.usage_overview(days)))
+        return _overview(admin.summary(days=days), usage_cache["value"], admin.list_jobs(limit=500))
+
+    if watch:
+        _watch(build, interval, title="overview")
+        return
+    console.print(build())
+
+
+@app.command()
+def usage(
+    days: int = typer.Option(30, "--days", "-d", help="Range, in days (today included).", min=1, max=366),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Jobs, hours and cost per provider, with each provider's free allowances."""
+    data = _run(admin.usage_overview(days))
+    if as_json:
+        _print_json(data)
+        return
+    console.print(_usage_table(data))
+    quotas = _allowances(data)
+    if quotas:
+        console.print()
+        console.print(_quotas_table(quotas))
+    for p in data["providers"]:
+        if p["quota_error"]:
+            console.print(f"[yellow]{p['provider']}:[/] could not read allowances: {escape(p['quota_error'])}")
+
+
+@app.command()
+def prices(
+    gpu: Optional[str] = typer.Argument(None, help="GPU model (T4, A100, H100, ...) or 'cpu'. Omit to list what's on offer."),
+    count: Optional[int] = typer.Option(None, "--count", "-c", help="Only offers with exactly this many GPUs.", min=1),
+    cpu: Optional[float] = typer.Option(None, help="At least this many vCPUs (also what usage-billed offers are priced for).", min=0),
+    memory: Optional[float] = typer.Option(None, help="At least this many GB of memory.", min=0),
+    hours: float = typer.Option(1.0, "--hours", "-H", help="Price a run this long, after your free allowances.", min=0),
+    sort: str = typer.Option("auto", help="Sort by: auto, hour, gpu-hour or yours."),
+    all_offers: bool = typer.Option(False, "--all", help="Include offers that are unavailable right now."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare prices for one kind of hardware across every provider set up here, cheapest first.
+
+    Reads offers from every ready provider (this calls their APIs), not only those in auto_providers.
+    """
+    if sort not in ("auto", "hour", "gpu-hour", "yours"):
+        _fail(f"unknown sort {sort!r}; expected auto, hour, gpu-hour or yours")
+    with err.status("Reading offers from your providers…"):
+        catalog = _run(admin.offer_catalog())
+    data = admin.compare_prices(
+        catalog, gpu=gpu, gpu_count=count, cpu=cpu, memory=memory, hours=hours, include_unavailable=all_offers
+    )
+    if as_json:
+        _print_json(data)
+        return
+    offered = [c["family"] for c in data["choices"]]
+    if gpu is not None and data["query"]["gpu"] not in offered:
+        listed = ", ".join("cpu" if f == "cpu" else f for f in offered) or "nothing (no provider is set up)"
+        _fail(f"no provider set up here offers {gpu!r}; on offer: {listed}")
+    if gpu is None:
+        console.print(_choices_table(data))
+        console.print("\n[dim]Compare one with[/] ncpt prices T4 [dim](or[/] ncpt prices cpu[dim]).[/]")
+    else:
+        console.print(_prices_table(data, sort))
+    if data["providers_missing"]:
+        names = ", ".join(m["name"] for m in data["providers_missing"])
+        console.print(f"\n[dim]Not compared (not set up here):[/] {names}[dim]. `ncpt providers` says why.[/]")
+
+
+@app.command()
 def dashboard(
     host: str = typer.Option("127.0.0.1", help="Address to listen on. Keep the default unless you know why."),
     port: int = typer.Option(8765, help="Port; 0 picks a free one."),
@@ -382,6 +839,7 @@ def dashboard(
     """Open the dashboard: jobs, quotas, providers and volumes in the browser."""
     from neocompute.dashboard import serve
 
+    _banner()
     serve(host=host, port=port, open_browser=open_browser)
 
 
@@ -456,11 +914,15 @@ _TEMPLATE = """\
 # neocompute configuration. Keys match neocompute.Config; NEOCOMPUTE_* environment
 # variables and configure(...) calls take precedence.
 
-provider = "auto"          # or "local", "kaggle", "modal", ...
+provider = "auto"          # or "local", "ssh", "kaggle", "modal", ...
 free_only = true           # never spend money
 # auto_providers = ["local", "kaggle", "modal"]
 # home = "hf://buckets/me/neocompute"     # shared writable volumes and checkpoints (or gs://, s3://)
 # max_attempts = 3                       # failover after infrastructure failures
+
+# [providers.ssh]                        # a machine of your own; or `ncpt login ssh`
+# host = "me@gpu-box"
+# max_concurrency = 1
 
 # [providers.kaggle]
 # gpu_hours_per_week = 30

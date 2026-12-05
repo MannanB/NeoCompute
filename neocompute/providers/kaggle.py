@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import re
 import tempfile
@@ -44,12 +45,14 @@ from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
-from neocompute.errors import InfrastructureError, UnsupportedCapabilityError
+from neocompute.errors import ConfigError, InfrastructureError, UnsupportedCapabilityError
 from neocompute.providers.base import Provider
 from neocompute.runtime import bootstrap
 
 if TYPE_CHECKING:
     from neocompute.config import Config
+
+log = logging.getLogger("neocompute.kaggle")
 
 QUOTA_NAME = "kaggle_gpu"
 SCRIPT_FILE = "neocompute_job.py"
@@ -116,7 +119,12 @@ class KaggleProvider(Provider):
             from kaggle.api.kaggle_api_extended import KaggleApi
 
             api = KaggleApi()
-            api.authenticate()
+            try:
+                api.authenticate()
+            except SystemExit as exc:  # the SDK calls exit(1) when it finds no credentials
+                raise ConfigError(
+                    "Kaggle credentials not found (run `ncpt login kaggle` or set KAGGLE_API_TOKEN)"
+                ) from exc
             self._api = api
         return self._api
 
@@ -244,14 +252,28 @@ class KaggleProvider(Provider):
         if name == "RUNNING":
             return JobStatus(state=JobState.RUNNING)
         if name == "COMPLETE":
-            return JobStatus(state=JobState.SUCCEEDED, exit_code=0)
+            return JobStatus(state=JobState.SUCCEEDED, exit_code=0, min_runtime_seconds=await self._run_seconds(handle))
         if name in ("CANCEL_REQUESTED", "CANCEL_ACKNOWLEDGED"):
-            return JobStatus(state=JobState.CANCELLED, failure=FailureKind.CANCELLED, message=message)
+            return JobStatus(state=JobState.CANCELLED, failure=FailureKind.CANCELLED, message=message,
+                             min_runtime_seconds=await self._run_seconds(handle))  # fmt: skip
         if name == "ERROR":
             timed_out = bool(message and re.search(r"time(d)?[ -]?out|exceeded", message, re.I))
             failure = FailureKind.TIMEOUT if timed_out else FailureKind.INFRASTRUCTURE
-            return JobStatus(state=JobState.FAILED, failure=failure, message=message)
+            return JobStatus(state=JobState.FAILED, failure=failure, message=message, min_runtime_seconds=await self._run_seconds(handle))
         return JobStatus(state=JobState.PENDING, message=f"unknown Kaggle status {name}")
+
+    async def _run_seconds(self, handle: JobHandle) -> float | None:
+        """At least how long the kernel ran, from its log: each entry's ``time`` counts seconds from the
+        kernel's start, so time spent queued isn't included (a silent tail after the last line is).
+        ``None`` if the log can't be read."""
+        try:
+            raw = await asyncio.to_thread(self._client().kernels_logs, handle.provider_job_id)
+            entries = json.loads(raw)
+        except (Exception, SystemExit) as exc:  # display and quota accounting only; never fail a status
+            log.debug("Could not read the run time of %s: %s", handle.job_id, exc)
+            return None
+        times = [float(e["time"]) for e in entries if isinstance(e, dict) and isinstance(e.get("time"), (int, float))] if isinstance(entries, list) else []
+        return max(times) if times else None
 
     async def fetch_outputs(self, handle: JobHandle, names: list[str]) -> dict[str, bytes]:
         def _download() -> dict[str, bytes]:

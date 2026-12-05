@@ -14,29 +14,29 @@ ncpt login              # credentials for each provider
 - [How costs are decided](#how-costs-are-decided)
 - [Logging in](#logging-in)
 - [Home storage](#home-storage)
-- Providers: [local](#local) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder)
+- Providers: [local](#local) · [ssh](#ssh) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder)
 - [Not yet supported](#not-yet-supported)
 - [Writing a provider](#writing-a-provider)
 
 ## At a glance
 
-| | local | kaggle | modal | huggingface | lightning | gcp | colab | thunder |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Free compute** | yes | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — |
-| **Cost tier** | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid |
-| **GPUs** | local | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 |
-| **`Image.pip_install`** | Docker mode | yes (needs internet) | yes | yes | yes | yes | yes | yes |
-| **Python version** | this interpreter (any in Docker) | fixed by Kaggle | any | any | any | any | any | any |
-| **Code mounts** | yes | yes (inlined) | yes | yes | yes | yes | yes | yes |
-| **Source volumes** | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt |
-| **Writable volumes / checkpoints** | yes | **no** | yes | yes | with a home | with a home | with a home | with a home |
-| **Secrets** | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes |
-| **Cancel** | yes | **no** | yes | yes | yes | yes | yes | yes |
-| **Logs** | yes | yes | yes | yes | yes | yes | yes | yes |
-| **Max timeout** | none | 12 h | 24 h | none | none | 7 days | 24 h | none |
-| **Needs a home** | no | no | no | no | **yes** | **yes** | **yes** | **yes** |
-| **Usage known from** | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — |
-| **Install** | built in | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) |
+| | local | ssh | kaggle | modal | huggingface | lightning | gcp | colab | thunder |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Free compute** | yes | yes (your machine) | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — |
+| **Cost tier** | free | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid |
+| **GPUs** | local | the machine's (`nvidia-smi`) | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 |
+| **`Image.pip_install`** | Docker mode | yes (`uv`) | yes (needs internet) | yes | yes | yes | yes | yes | yes |
+| **Python version** | this interpreter (any in Docker) | any (`uv`) | fixed by Kaggle | any | any | any | any | any | any |
+| **Code mounts** | yes | yes (inlined) | yes (inlined) | yes | yes | yes | yes | yes | yes |
+| **Source volumes** | kept | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt |
+| **Writable volumes / checkpoints** | yes | yes (on the machine) | **no** | yes | yes | with a home | with a home | with a home | with a home |
+| **Secrets** | yes | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes |
+| **Cancel** | yes | yes | **no** | yes | yes | yes | yes | yes | yes |
+| **Logs** | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Max timeout** | none | none | 12 h | 24 h | none | none | 7 days | 24 h | none |
+| **Needs a home** | no | no | no | no | no | **yes** | **yes** | **yes** | **yes** |
+| **Usage known from** | — | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — |
+| **Install** | built in | built in (`ssh`) | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) |
 
 "Kept" means the provider has storage of its own: a source volume built there is reused by later jobs on that provider. "Rebuilt" means it's built again in every job.
 
@@ -66,6 +66,7 @@ Allowances that the provider doesn't report are tracked locally from the jobs ne
 | Provider | `ncpt login` asks for | Python | Saved to | Also read from |
 | --- | --- | --- | --- | --- |
 | `local` | nothing | — | — | — |
+| `ssh` | address, user (optional), password (optional: keys work) | `host=`, `user=`, `password=` | `~/.neocompute/credentials.json` | `NEOCOMPUTE_SSH_HOST`, `_USER`, `_PORT`, `_PASSWORD`, `_KEY`; the `host` option |
 | `kaggle` | API token, or the contents of `kaggle.json` | `token=` or `username=, key=` | `~/.kaggle/access_token` or `~/.kaggle/kaggle.json` | `KAGGLE_API_TOKEN`, `KAGGLE_USERNAME` + `KAGGLE_KEY`, `$KAGGLE_CONFIG_DIR` |
 | `huggingface` | access token (checked with the Hub first) | `token=` | `huggingface_hub`'s token file | `HF_TOKEN`, `hf auth login` |
 | `lightning` | service-account API key (`lit_sa_…`) | `api_key=` | `~/.neocompute/credentials.json`* | `LIGHTNING_API_KEY`, `lightning login` |
@@ -115,6 +116,34 @@ A separate launcher process supervises each job. Status lives in files under the
 | `max_concurrency` | CPU count | |
 | `root` | `<state_dir>/local` | job directories |
 
+## ssh
+
+Runs jobs on a machine of your own that you can reach over SSH: a home server, a workstation with a GPU, a lab box. It's free, so `auto` prefers it over paid providers once it's set up.
+
+- **Login**: `ncpt login ssh` asks for the address (`host`, `user@host`, `host:port` or an `~/.ssh/config` alias), the user and a password. Leave the password empty to use your SSH keys and agent. Or set `NEOCOMPUTE_SSH_HOST`, `NEOCOMPUTE_SSH_USER`, `NEOCOMPUTE_SSH_PORT`, `NEOCOMPUTE_SSH_PASSWORD` and `NEOCOMPUTE_SSH_KEY`.
+- **Passwords** reach `ssh` through `SSH_ASKPASS` in the environment, never on a command line or in a file. Password login needs OpenSSH 8.4 or later on a macOS or Linux client; on Windows use a key.
+- **The machine** needs a POSIX shell (Linux or macOS) and, the first time, internet access to install `uv`, which then installs the requested Python. Set `python` to use an interpreter that's already there instead.
+- **No home needed.** Each job is sent over SSH as one bootstrap script (runtime, inputs and code mounts inline) into `<workdir>/jobs/<job_id>/`, and its result is read back over SSH. Secrets go into a private file that the job deletes as it starts. Writable volumes, checkpoints and source volume builds live in `<workdir>/store` on the machine.
+- **Offers** come from the machine: CPU count, memory and any GPUs `nvidia-smi` lists. CPU and memory are the whole machine's and are not reserved, so keep `max_concurrency` low on a shared box.
+- **Timeouts** use `timeout` where the machine has it (Linux). Otherwise the client stops the job once it's two minutes past its timeout.
+
+```toml
+[providers.ssh]
+host = "me@192.168.1.20"
+# key_file = "~/.ssh/id_ed25519"
+```
+
+| Option | Default |
+| --- | --- |
+| `host`, `user`, `port`, `password`, `key_file` | from `NEOCOMPUTE_SSH_*` or `ncpt login ssh` |
+| `workdir` | `"~/.neocompute-ssh"` |
+| `python` | `uv` installs the job's version |
+| `max_concurrency` | `1` |
+| `probe_ttl` | `600` (seconds between hardware checks) |
+| `ssh_binary` | `"ssh"` |
+| `ssh_options` | `[]` (extra `-o` values) |
+| `multiplex` | `true` (reuse one connection; not on Windows) |
+
 ## kaggle
 
 Free CPU sessions and a weekly GPU allowance (about 30 hours on 2× T4). Each job becomes a private script kernel, `neocompute-<job_id>`, with everything inlined: payload, runtime and code mounts. The result comes back as kernel output.
@@ -124,6 +153,7 @@ Free CPU sessions and a weekly GPU allowance (about 30 hours on 2× T4). Each jo
 - **No cancel.** Kaggle's API cancels by session id, and a push doesn't return one. `ncpt cleanup` deletes the kernel.
 - **No secrets**, so there's no way to give a job storage credentials. Writable volumes and checkpoints are off on Kaggle. Source volumes work, and are rebuilt each job.
 - **The GPU allowance isn't in the API.** neocompute counts its own jobs over a rolling 7 days, which never undercounts against Kaggle's weekly reset. Lower `gpu_hours_per_week` if you also use Kaggle GPUs by hand.
+- **Kernels queue.** Time a kernel spends waiting in Kaggle's queue isn't counted as GPU hours, cost or allowance: usage starts when Kaggle reports it running, or, if it finished between two checks, from the last timestamp in its log. Queued jobs still hold a reservation for their full timeout, so a batch can't overrun the allowance.
 - Installing packages needs internet access, which Kaggle gives only to phone-verified accounts.
 - The generated script is capped at 1 MB, so large arguments or code mounts are rejected.
 
@@ -149,6 +179,7 @@ Serverless containers with a wide range of GPUs. For each distinct environment (
 - The monthly free credit ($30 on Starter) is the allowance, and usage comes from the workspace billing summary.
 - Billing data lags, so recently finished jobs are counted twice rather than not at all.
 - If anything was billed this month, the credit is treated as used up.
+- Modal reports how much credit covered this month's bill, not how much is left. With credit beyond the plan's (a grant or promo), set `monthly_credits_usd` to it so `free_only` can use it.
 
 **Storage**: source volume builds are kept in a Modal Volume named `neocompute-store`. Without a home, writable volumes and checkpoints live there too.
 

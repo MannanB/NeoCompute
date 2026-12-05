@@ -51,6 +51,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from neocompute.core import bundle
@@ -104,14 +105,14 @@ class NotEntitledError(InfrastructureError):
     """The account cannot allocate this runtime (plan or quota)."""
 
 
-def run_script(timeout: int, python_version: str) -> str:
+def run_script(timeout: int, python_version: str, requirements: Iterable[str] = ()) -> str:
     """Shell script that runs ``bootstrap.py`` next to it and records the exit code."""
     return (
         'cd "$(dirname "$0")"\n'
         "if command -v uv >/dev/null 2>&1; then UV=uv; "
         "else python3 -m pip install -q uv && UV='python3 -m uv'; fi\n"
         f"timeout --signal=TERM --kill-after=30 {int(timeout)} "
-        f"$UV run --no-project --python {python_version} python bootstrap.py\n"
+        f"$UV run --no-project --python {python_version}{bootstrap.uv_with(requirements)} python bootstrap.py\n"
         "echo $? > exit_code.tmp && mv exit_code.tmp exit_code\n"
     )
 
@@ -475,9 +476,10 @@ class ColabProvider(Provider):
         await asyncio.to_thread(storage._prepare)
         await asyncio.gather(*(storage.put(f"{prefix}/{name}", data) for name, data in files.items()))
         artifact = await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
+        requirements = bundle.requirements(workload, storage.remote_requirements())
         script = bootstrap.render(
             python_version=workload.image.python_version,
-            requirements=bundle.requirements(workload, storage.remote_requirements()),
+            requirements=requirements,
             runtime_url=artifact.url,
             runtime_sha256=artifact.sha256,
             job_url=storage.url_for(prefix),
@@ -493,7 +495,7 @@ class ColabProvider(Provider):
                 denied = self._read_json(self._denied_file())
                 self._write_json(self._denied_file(), {**denied, offer.name: time.time()})
                 raise
-            sources = {"bootstrap.py": script, "run.sh": run_script(timeout, workload.image.python_version)}
+            sources = {"bootstrap.py": script, "run.sh": run_script(timeout, workload.image.python_version, requirements)}
             files_b64 = {k: base64.b64encode(v.encode()).decode() for k, v in sources.items()}
             await asyncio.to_thread(
                 self.cli.execute, session, _cell(_PREPARE, job_dir=job_dir, files=files_b64, marker=MARKER)

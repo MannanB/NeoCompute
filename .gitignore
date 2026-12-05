@@ -6,3 +6,6 @@ dist/
 build/
 .pytest_cache/
 .secret
+.env
+live-providers.toml
+.live-test.log

@@ -42,6 +42,9 @@ class JobStatus(BaseModel):
     message: str | None = None
     runtime_seconds: float | None = None
     """Billable running time, when the provider reports it."""
+    min_runtime_seconds: float | None = None
+    """A lower bound on running time (e.g. the last log timestamp), used when ``runtime_seconds`` is unknown,
+    so that time spent queued isn't counted even if the job was never seen running."""
 
 
 def new_job_id() -> str:
