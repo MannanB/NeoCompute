@@ -7,30 +7,35 @@ results and status mapping. Modal's SDK is patched at the call level.
 """
 
 import asyncio
+import base64
 import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import neocompute as nc
+import contract
 from neocompute.core.job import FailureKind, JobHandle, JobState
 from neocompute.core.resources import GPU, ResourceSpec
 from neocompute.core.workload import ImageSpec, python_function_workload
-from neocompute.errors import UnsupportedCapabilityError
-from neocompute.providers import register_provider
+from neocompute.providers import auto_provider_names, get_provider, register_provider
+from neocompute.providers import kaggle as kaggle_module
+from neocompute.providers._remote import Shipment
 from neocompute.providers.huggingface import HuggingFaceProvider
 from neocompute.providers.kaggle import KaggleProvider
 from neocompute.providers.modal import ModalProvider
+from neocompute.runtime import seal
 from neocompute.storage import Storage
-
-HOST_PY = f"{sys.version_info.major}.{sys.version_info.minor}"
+from neocompute.storage.local import LocalStorage
 
 app = nc.App("remote")
 
@@ -129,7 +134,7 @@ class FakeHfApi:
 
 
 @pytest.fixture
-def hf(tmp_path):
+def hf(tmp_path, remote_home):
     api = FakeHfApi(tmp_path)
     storage = Storage((tmp_path / "bucket").as_uri(), auto_mkdir=True)
     store = Storage((tmp_path / "hf-store").as_uri(), auto_mkdir=True)
@@ -216,31 +221,47 @@ def test_hf_status_mapping(tmp_path):
 
 
 class FakeKaggleApi:
+    """Runs each pushed kernel as a local process. ``input`` stands in for /kaggle/input."""
+
     def __init__(self, workdir):
         self.workdir = Path(workdir)
-        self.kernels = {}
+        self.input = self.workdir / "kaggle-input"
+        self.kernels, self.datasets = {}, []
+        self.gpu_hours = (30.0, 0.0)  # allowed, used
 
     def get_config_value(self, name):
         return "tester" if name == "username" else None
 
+    def quota_view(self):
+        allowed, used = (timedelta(hours=h) for h in self.gpu_hours)
+        gpu = SimpleNamespace(total_time_allowed=allowed, time_used=used)
+        return SimpleNamespace(gpu_quota=gpu, quota_refresh_time=datetime(2026, 12, 19))
+
+    def dataset_create_new(self, folder, public=False, quiet=False):
+        assert public is False
+        meta = json.loads(Path(folder, "dataset-metadata.json").read_text())
+        shutil.copytree(folder, self.input / meta["id"])
+        self.datasets.append(meta["id"])
+        return SimpleNamespace(error=None)
+
+    def dataset_status(self, dataset):
+        if dataset not in self.datasets:
+            raise RuntimeError("403 Client Error: Forbidden")
+        return "ready"
+
     def kernels_push(self, folder, timeout=None, acc=None, no_run=False):
         meta = json.loads(Path(folder, "kernel-metadata.json").read_text())
+        assert all(d in self.datasets for d in meta["dataset_sources"])
         script = Path(folder, meta["code_file"]).read_text()
         log = self.workdir / f"{meta['title']}.log"
         proc = _run_script(script, log)
-        self.kernels[meta["id"]] = {"proc": proc, "meta": meta, "timeout": timeout, "acc": acc, "log": log, "started": time.time()}
+        self.kernels[meta["id"]] = {"proc": proc, "meta": meta, "source": script, "timeout": timeout, "acc": acc, "log": log, "started": time.time()}
         return SimpleNamespace(error=None, url=f"https://kaggle.example/{meta['id']}")
 
     def kernels_status(self, ref):
         code = self.kernels[ref]["proc"].poll()
         name = "RUNNING" if code is None else "COMPLETE" if code == 0 else "ERROR"
         return SimpleNamespace(status=SimpleNamespace(name=name), failure_message="" if code in (None, 0) else f"exit {code}")
-
-    def kernels_output(self, ref, path, file_pattern=None, force=False, quiet=True):
-        out = Path(self.output_dir, "result.pkl")
-        if out.exists():
-            shutil.copy(out, Path(path, "result.pkl"))
-        return ([], "")
 
     def kernels_logs(self, ref):
         kernel = self.kernels[ref]
@@ -258,9 +279,9 @@ class FakeKaggleApi:
 
 
 @pytest.fixture
-def kaggle(tmp_path):
+def kaggle(tmp_path, monkeypatch, remote_home):
     api = FakeKaggleApi(tmp_path)
-    api.output_dir = str(tmp_path / "kaggle-working")
+    monkeypatch.setattr(kaggle_module, "render_script", partial(kaggle_module.render_script, input_dir=str(api.input)))
 
     class FakeKaggle(KaggleProvider):
         name = "kaggle-fake"
@@ -271,28 +292,56 @@ def kaggle(tmp_path):
 
         @classmethod
         def from_config(cls, options, config):
-            defaults = dict(python_version=HOST_PY, output_dir=api.output_dir, work_dir=str(tmp_path / "kaggle-tmp"), api=api)
-            return cls(**{**defaults, **options})
+            return super().from_config({"api": api, **options}, config)
 
     register_provider("kaggle-fake", FakeKaggle)
+    nc.configure(provider="kaggle-fake")
     return api
 
 
+def test_kaggle_meets_the_contract(kaggle):
+    contract.check("kaggle-fake")
+    assert len(kaggle.datasets) == 1  # one key, for every kernel
+
+
 def test_kaggle_end_to_end_cpu(kaggle):
-    nc.configure(provider="kaggle-fake")
     call = square.spawn(12)
     assert call.get(timeout=120) == 144
     kernel = kaggle.kernels[call.handle.provider_job_id]
     meta = kernel["meta"]
     assert meta["id"] == f"tester/neocompute-{call.job_id}" and meta["title"] == f"neocompute-{call.job_id}"
     assert meta["is_private"] is True and meta["enable_gpu"] is False and kernel["acc"] is None
-    assert kernel["timeout"] == "600"
+    assert meta["dataset_sources"] == kaggle.datasets and kernel["timeout"] == "600"
     assert "squaring 12" in call.logs()
 
 
-def test_kaggle_gpu_uses_weekly_quota(kaggle):
-    nc.configure(provider="kaggle-fake", providers={"kaggle-fake": {"gpu_hours_per_week": 1.0}})
+def test_kaggle_secrets_are_only_in_the_source_encrypted(kaggle, monkeypatch):
+    monkeypatch.setattr(LocalStorage, "remote_secrets", lambda self: {"BUCKET_KEY": "bucket-key-value"})
 
+    @app.function(timeout=600, env={"MODE": "mode-value"})
+    def read():
+        return [os.environ.get(k) for k in ("BUCKET_KEY", "MODE")]
+
+    call = read.spawn()
+    assert call.get(timeout=120) == ["bucket-key-value", "mode-value"]
+    source = kaggle.kernels[call.handle.provider_job_id]["source"]
+    (key_file,) = kaggle.input.rglob(kaggle_module.KEY_FILE)
+    key = json.loads(key_file.read_text())["key"]
+    for value in ("bucket-key-value", "mode-value", key):
+        assert value not in source and base64.b64encode(value.encode()).decode().rstrip("=") not in source
+    assert "bucket-key-value" not in key_file.read_text()
+
+
+def test_kaggle_makes_a_new_key_when_the_dataset_is_deleted(kaggle):
+    assert square.remote(2) == 4
+    (old,) = kaggle.datasets
+    kaggle.datasets.clear()
+    shutil.rmtree(kaggle.input)
+    assert square.remote(3) == 9
+    assert kaggle.datasets and kaggle.datasets != [old]
+
+
+def test_kaggle_gpu_hours(kaggle):
     @app.function(gpu=1, timeout=1800)
     def gpu_job():
         return "on gpu"
@@ -300,51 +349,51 @@ def test_kaggle_gpu_uses_weekly_quota(kaggle):
     call = gpu_job.spawn()
     kernel = kaggle.kernels[call.handle.provider_job_id]
     assert kernel["meta"]["enable_gpu"] is True and kernel["acc"] == "NvidiaTeslaT4"
-    (quota,) = nc.quotas("kaggle-fake")
-    assert quota.reserved == pytest.approx(0.5)
     assert call.get(timeout=120) == "on gpu"
-    (quota,) = nc.quotas("kaggle-fake")
-    assert quota.reserved == 0 and 0 < quota.used < 0.1
 
-    @app.function(gpu=1, timeout=7200)
-    def long_gpu_job():
-        return 1
-
-    with pytest.raises(nc.NoEligibleOfferError, match="GPU-hours"):
-        long_gpu_job.spawn()
-
-
-def test_kaggle_application_error(kaggle):
-    nc.configure(provider="kaggle-fake")
-    with pytest.raises(Boom):
-        explode.remote()
+    kaggle.gpu_hours = (30.0, 29.8)  # 12 minutes left; the job may take 30
+    with pytest.raises(nc.NoEligibleOfferError, match="0.2 free GPU hours left this week"):
+        gpu_job.spawn()
+    kaggle.gpu_hours = (30.0, 30.0)
+    get_provider("kaggle-fake")._quota = None  # cached for a minute
+    assert "this week's 30 free GPU hours are used up; they reset 2026-12-19" in nc.plan(gpu=1, timeout=600).explain()
+    assert square.remote(2) == 4  # CPU jobs don't use them
 
 
-def test_kaggle_limits(kaggle):
-    nc.configure(provider="kaggle-fake")
+def test_kaggle_without_a_readable_quota(kaggle):
+    kaggle.quota_view = None  # an older SDK
+    assert [c.offer.name for c in nc.plan(gpu=1, timeout=600).candidates] == ["NvidiaTeslaT4"]
 
-    @app.function(image=nc.Image.python("3.9"))
-    def old_python():
-        return 1
 
-    with pytest.raises(UnsupportedCapabilityError, match="Kaggle runs Python"):
-        old_python.spawn()
-
-    nc.configure(providers={"kaggle-fake": {"max_script_bytes": 1000}})
-    with pytest.raises(nc.InfrastructureError, match="byte limit"):
-        square.spawn(1)
-
-    nc.configure(providers={})
-
+def test_kaggle_cancel_stops_the_kernel(kaggle):
     @app.function(timeout=600)
     def slow():
-        time.sleep(30)
+        print("started", flush=True)
+        time.sleep(300)
 
     call = slow.spawn()
-    with pytest.raises(UnsupportedCapabilityError, match="cannot be cancelled"):
-        call.cancel()
+    proc = kaggle.kernels[call.handle.provider_job_id]["proc"]
+    deadline = time.monotonic() + 60
+    while "started" not in call.logs():
+        assert time.monotonic() < deadline, call.logs()
+        time.sleep(0.2)
+    call.cancel()
+    assert call.status().state is JobState.CANCELLED
+    proc.wait(timeout=60)  # it stopped itself: Kaggle's API can't
     asyncio.run(call._provider.cleanup(call.handle))
     assert call.handle.provider_job_id not in kaggle.kernels
+
+
+def test_kaggle_runs_other_pythons_with_uv(kaggle):
+    shipment = Shipment(prefix="jobs/j", url="x", script="", python_version="3.9", requirements=["numpy"], storage_options={})
+    source = kaggle_module.render_script(shipment, seal.new_key())
+    compile(source, "kernel", "exec")
+    assert 'PYTHON, REQUIREMENTS = "3.9"' in source and "numpy" in source
+
+
+def test_kaggle_options_from_before_the_home_still_load(kaggle):
+    nc.configure(providers={"kaggle-fake": {"gpu_hours_per_week": 30, "python_version": "3.12", "max_concurrency": 1}})
+    assert get_provider("kaggle-fake").max_concurrency == 1
 
 
 # Modal
@@ -453,3 +502,15 @@ def test_modal_status_mapping(tmp_path, monkeypatch):
     assert asyncio.run(provider.fetch_outputs(handle, ["result.pkl"])) == {"result.pkl": b"r"}
     assert asyncio.run(provider.logs(handle)) == "hi"
     assert status({"exit_code": 1, "outputs": {}, "logs": ""}, "f").failure is FailureKind.APPLICATION
+
+
+def test_hf_meets_the_contract(hf):
+    nc.configure(providers={"hf-fake": {"monthly_credits_usd": 2.0}})
+    contract.check("hf-fake")
+
+
+def test_kaggle_and_colab_are_used_by_default():
+    nc.configure(auto_providers=None)
+    assert {"kaggle", "colab", "modal", "local"} <= set(auto_provider_names())
+    nc.configure(auto_providers=["kaggle", "local"])
+    assert auto_provider_names() == ["kaggle", "local"]

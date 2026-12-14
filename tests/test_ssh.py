@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import neocompute as nc
+import contract
 from neocompute import credentials as lg
 from neocompute.core.job import JobState
 from neocompute.core.resources import ResourceSpec
@@ -82,7 +83,7 @@ def fake_machine(home: Path):
 
 
 @pytest.fixture
-def machine(tmp_path):
+def machine(tmp_path, remote_home):
     ssh = fake_machine(tmp_path / "remote-home")
 
     class FakeSshProvider(SshProvider):
@@ -164,10 +165,11 @@ def test_cancel_stops_the_job(machine):
         pytest.fail("job process still running after cancel")
 
 
-def test_writable_volume_lives_on_the_machine(machine):
+def test_writable_volume_lives_in_the_home(machine, remote_home):
     assert bump.remote() == 1
     assert bump.remote() == 2
-    assert (machine.home / ".neocompute-ssh" / "store" / "volumes" / "ssh-counter").exists()
+    assert (remote_home / "volumes" / "ssh-counter").exists()
+    assert not (machine.home / ".neocompute-ssh" / "store" / "volumes").exists()
 
 
 def test_unreachable_machine_is_reported(tmp_path):
@@ -243,3 +245,7 @@ def test_uv_installs_requirements_instead_of_pip(tmp_path):
     provider = SshProvider(tmp_path, host="box", ssh=lambda *a, **k: (0, b"", ""))
     command = provider._launch_command("/home/me/.neocompute-ssh/jobs/j", "3.12", 600, ["cloudpickle==3.1.3", "fsspec"])
     assert "--python 3.12 --with cloudpickle==3.1.3 --with fsspec python job.py" in command
+
+
+def test_meets_the_contract(machine):
+    contract.check("ssh-fake")

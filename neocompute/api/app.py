@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from neocompute.api.function import Function
 from neocompute.core.resources import DEFAULT_TIMEOUT, GPU, ResourceSpec
@@ -37,6 +37,7 @@ class App:
         cpu: float | None = None,
         memory: float | None = None,
         timeout: int = DEFAULT_TIMEOUT,
+        spot: bool | Literal["only"] | None = None,
         volumes: Mapping[str, Volume] | None = None,
         env: Mapping[str, str] | None = None,
         provider: str | None = None,
@@ -53,6 +54,7 @@ class App:
         cpu: float | None = None,
         memory: float | None = None,
         timeout: int = DEFAULT_TIMEOUT,
+        spot: bool | Literal["only"] | None = None,
         volumes: Mapping[str, Volume] | None = None,
         env: Mapping[str, str] | None = None,
         provider: str | None = None,
@@ -60,8 +62,12 @@ class App:
     ) -> Any:
         """Register a function. ``memory`` is in GB; ``timeout`` is in seconds.
 
+        ``spot=True`` lets it run on cheaper spot machines, which can be taken back at any time: the call
+        then resumes elsewhere from its last checkpoint, falling back to on-demand machines. ``"only"``
+        never pays for on-demand. Default: ``Config.spot``.
+
         ``max_attempts`` overrides ``Config.max_attempts`` (failover after infrastructure failures)."""
-        resources = ResourceSpec(gpu=GPU.coerce(gpu), cpu=cpu, memory_gb=memory, timeout=timeout)
+        resources = ResourceSpec(gpu=GPU.coerce(gpu), cpu=cpu, memory_gb=memory, timeout=timeout, spot=spot)
 
         def decorate(f: Callable[..., Any]) -> Function[..., Any]:
             function = Function(

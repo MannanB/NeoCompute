@@ -40,6 +40,7 @@ LOG = ROOT / ".live-test.log"
 TESTS = {
     "test_gpu_round_trip": "GPU: runs on the cheapest GPU and sees it",
     "test_round_trip": "CPU: runs a function, result comes back",
+    "test_contract": "contract: result, logs, errors, home volume + checkpoint, cancel",
     "test_application_error": "CPU: an exception comes back as itself",
     "test_volume_and_checkpoint": "writable volume and checkpoint",
     "test_source_volume": "source volume built, then reused",
@@ -141,7 +142,7 @@ def main() -> int:
 
     print(f"env file: {args.env_file if args.env_file.exists() else f'{args.env_file} (not found)'}"
           f"{f' ({len(loaded)} values)' if loaded else ''}")
-    print(f"storage:  {os.environ.get('NEOCOMPUTE_INTEGRATION_STORAGE') or '(none: volume tests and storage-only providers skip)'}")
+    print(f"storage:  {os.environ.get('NEOCOMPUTE_INTEGRATION_STORAGE') or '(none: every provider but local skips)'}")
     status = {name: check(name) for name in known}
     for name in known:
         ok, detail = status[name]

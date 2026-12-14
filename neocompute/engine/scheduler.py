@@ -2,18 +2,26 @@
 
 Candidates are offers that meet the resource requirements, ranked by tier:
 
-0. free: costs nothing, draws on no quota (e.g. local);
-1. free quota: costs nothing but uses an allowance (e.g. Kaggle GPU hours);
-2. credits: list price, covered by a free credit allowance (e.g. Modal's monthly credit);
-3. paid: costs money, or the cost is unknown. Never used when ``free_only`` is on.
+0. free: costs nothing (your machine, or one you reach over SSH);
+1. credits: list price, covered by a free credit (e.g. Modal's monthly credit);
+2. paid: costs money, or the cost is unknown. Never used when ``free_only`` is on.
 
-An allowance must have room for the job's full timeout. Within a tier,
+A credit must have room for the job's full timeout. Within a tier,
 the smallest hardware that fits comes first, then the cheapest, then the
 configured provider order.
 
 Within a tier, among offers with the same GPUs, a provider that already
-keeps the workload's volumes (source builds, or writable volumes without a
-home) comes before one that would build them again.
+keeps the workload's source-volume builds comes before one that would build
+them again.
+
+Spot offers are candidates only when the job allows them (``ResourceSpec.spot``).
+They compete on price like any other; one that was taken back in the last hour
+(from any call) is ranked as if it cost 50% more for each time, so a market that
+keeps reclaiming machines loses to the next cheapest.
+
+A remote provider that cannot reach the home is never a candidate
+(``jobcontext.storage_reach``): every job it ran would lose its checkpoints
+and writable volumes.
 
 If submission fails or the provider rejects the workload, the next
 candidate is tried. When the only candidates are at their concurrency
@@ -33,20 +41,24 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from neocompute.config import Config, get_config
-from neocompute.core import jobcontext
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus, new_job_id
 from neocompute.core.quota import QuotaPolicy, QuotaStatus, QuotaTracker
 from neocompute.core.resources import ComputeOffer, ResourceSpec
 from neocompute.core.state import StateStore, get_store
 from neocompute.core.workload import Workload
-from neocompute.errors import InfrastructureError, NoEligibleOfferError, UnsupportedCapabilityError
-from neocompute.providers import AUTO, auto_provider_names, get_provider, provider_availability
+from neocompute.engine import jobcontext
+from neocompute.errors import ConfigError, InfrastructureError, NoEligibleOfferError, UnsupportedCapabilityError
+from neocompute.providers import AUTO, auto_provider_names, available_providers, get_provider, provider_availability
 from neocompute.providers.base import Provider
 
 log = logging.getLogger("neocompute.scheduler")
 
-TIER_FREE, TIER_QUOTA, TIER_CREDITS, TIER_PAID = 0, 1, 2, 3
-TIER_NAMES = {TIER_FREE: "free", TIER_QUOTA: "free quota", TIER_CREDITS: "credits", TIER_PAID: "paid"}
+TIER_FREE, TIER_CREDITS, TIER_PAID = 0, 1, 2
+TIER_NAMES = {TIER_FREE: "free", TIER_CREDITS: "credits", TIER_PAID: "paid"}
+
+PREEMPTION_MEMORY = timedelta(hours=1)
+PREEMPTION_PENALTY = 0.5
+"""Ranking price of a spot offer rises by this fraction for each recent preemption."""
 
 
 @dataclass
@@ -57,25 +69,33 @@ class Candidate:
     hourly_cost: float | None
     priority: int
     quota: QuotaPolicy | None = None
-    quota_rate: float = 0.0
     missing_volumes: int = 0
     """Volumes this provider does not keep yet, and would build."""
+    preemptions: int = 0
+    """Times this spot offer was taken back in the last hour."""
+
+    @property
+    def ranking_cost(self) -> float:
+        if self.hourly_cost is None:
+            return math.inf
+        return self.hourly_cost * (1 + PREEMPTION_PENALTY * self.preemptions)
 
     def sort_key(self) -> tuple[float, ...]:
         gpu = self.offer.gpu
         return (
             self.tier,
             gpu.count if gpu else 0,
-            (gpu.vram_gb or 0) if gpu else 0,
+            round(gpu.vram_gb or 0) if gpu else 0,  # 23.99 and 24 GB are the same card
             self.missing_volumes,
-            self.hourly_cost if self.hourly_cost is not None else math.inf,
+            self.ranking_cost,
             self.priority,
             self.offer.cpu or 0,
         )
 
     def describe(self) -> str:
         cost = "unknown cost" if self.hourly_cost is None else f"${self.hourly_cost:.3f}/h"
-        return f"{self.provider.name}/{self.offer.name} ({TIER_NAMES[self.tier]}, {cost})"
+        taken = f", taken back {self.preemptions}x in the last hour" if self.preemptions else ""
+        return f"{self.provider.name}/{self.offer.name} ({TIER_NAMES[self.tier]}, {cost}{taken})"
 
 
 @dataclass
@@ -91,9 +111,8 @@ class Plan:
 
 
 def _quota_reason(policy: QuotaPolicy, status: QuotaStatus, need: float) -> str:
-    unit = "GPU-hours" if policy.unit == "gpu_hours" else "USD of credit"
     resets = f", resets {status.resets_at:%Y-%m-%d %H:%M} UTC" if status.resets_at else ""
-    return f"{policy.name}: job may need {need:.2f} {unit} but {status.remaining:.2f} left{resets}"
+    return f"{policy.name}: job may need ${need:.2f} of credit but ${status.remaining:.2f} left{resets}"
 
 
 def _expiry_reason(policy: QuotaPolicy, timeout: int) -> str | None:
@@ -116,7 +135,11 @@ class Scheduler:
 
     def provider_names(self, provider: str | None) -> list[str]:
         name = provider or self.config.provider
-        return auto_provider_names(self.config) if name == AUTO else [name]
+        if name == AUTO:
+            return auto_provider_names(self.config)
+        if name not in available_providers():
+            raise ConfigError(f"Unknown provider {name!r}. Available: {', '.join(available_providers())}")
+        return [name]
 
     async def plan(
         self,
@@ -133,8 +156,10 @@ class Scheduler:
             *(self._provider_candidates(name, i, spec, plan, excluded) for i, name in enumerate(names))
         )
         copies = self.store.volume_copies(list(volumes))
+        preempted = self.store.recent_preemptions(datetime.now(timezone.utc) - PREEMPTION_MEMORY)
         for group in results:
             for candidate in group:
+                candidate.preemptions = preempted.get((candidate.provider.name, candidate.offer.name), 0)
                 candidate.missing_volumes = sum(candidate.provider.name not in copies.get(k, ()) for k in volumes)
             plan.candidates.extend(group)
         plan.candidates.sort(key=Candidate.sort_key)
@@ -149,6 +174,10 @@ class Scheduler:
             return []
         try:
             provider = get_provider(name, self.config)
+            problem = jobcontext.storage_reach(provider, jobcontext.home_storage(self.config))
+            if problem is not None:
+                plan.rejected.append(f"{name}: {problem}")
+                return []
             offers = await provider.offers()
             statuses = {s.name: s for s in await self.quota.status(provider)}
         except Exception as exc:
@@ -162,6 +191,8 @@ class Scheduler:
             await self._refresh_unfinished(provider)
             busy = self.store.active_count(name) >= limit
 
+        spot = self.config.spot if spec.spot is None else spec.spot
+        spot_skipped = 0
         found: list[Candidate] = []
         for offer in offers:
             label = f"{name}/{offer.name}"
@@ -170,36 +201,36 @@ class Scheduler:
                 continue
             mismatches = offer.mismatches(spec)
             if mismatches:
-                plan.rejected.append(f"{label}: {'; '.join(mismatches)}")
+                if spot or not offer.spot:
+                    plan.rejected.append(f"{label}: {'; '.join(mismatches)}")
+                continue
+            if offer.spot and not spot:
+                spot_skipped += 1
                 continue
             hourly = offer.hourly_cost(spec)
-            policy = policies.get(offer.quota) if offer.quota else None
-            candidate = Candidate(provider, offer, TIER_PAID, hourly, priority)
+            if spot == "only" and not offer.spot and hourly != 0:  # free hardware is always welcome
+                plan.rejected.append(f"{label}: on-demand (spot is \"only\")")
+                continue
+            candidate = Candidate(provider, offer, TIER_FREE if hourly == 0 else TIER_PAID, hourly, priority)
             paid_reason = "cost unknown" if hourly is None else f"costs ${hourly:.3f}/h"
-            if policy is not None and policy.unit == "usd" and hourly is None:
-                policy = None  # an unknown price cannot be checked against a credit balance: paid
-            if policy is not None:
+            policy = policies.get(offer.quota) if offer.quota and hourly else None
+            if policy is not None and hourly is not None:
                 status = statuses[policy.name]
-                rate = policy.rate(offer, spec)
-                need = rate * spec.timeout / 3600
+                need = hourly * spec.timeout / 3600
                 expiry = _expiry_reason(policy, spec.timeout)
                 if expiry is not None:
                     plan.rejected.append(f"{label}: {expiry}")
                     continue
                 if need <= status.remaining:
-                    candidate.tier = TIER_QUOTA if not hourly else TIER_CREDITS
-                    candidate.quota, candidate.quota_rate = policy, rate
-                elif not hourly or policy.hard:
-                    plan.rejected.append(f"{label}: {_quota_reason(policy, status, need)}")
-                    continue
+                    candidate.tier, candidate.quota = TIER_CREDITS, policy
                 else:
                     paid_reason = f"{paid_reason}, beyond free credit ({_quota_reason(policy, status, need)})"
-            elif hourly == 0:
-                candidate.tier = TIER_FREE
             if candidate.tier == TIER_PAID and self.config.free_only:
                 plan.rejected.append(f"{label}: {paid_reason} (free_only is on)")
                 continue
             found.append(candidate)
+        if spot_skipped:
+            plan.rejected.append(f"{name}: {spot_skipped} spot offer(s) fit, but the job does not allow spot (spot=True)")
         if found and busy:
             plan.busy.append(name)
             return []
@@ -207,7 +238,7 @@ class Scheduler:
 
     async def _refresh_unfinished(self, provider: Provider) -> None:
         for record in self.store.unfinished_jobs(provider.name):
-            if record.handle is None:
+            if record.handle is None or record.driver is not None:  # a detached run looks after its own
                 continue
             try:
                 status = await provider.status(record.handle)
@@ -216,13 +247,6 @@ class Scheduler:
                 continue
             if status.state.is_terminal:
                 self.store.update_status(record.job_id, status)
-
-    async def select(self, spec: ResourceSpec, provider: str | None = None) -> tuple[Provider, ComputeOffer]:
-        plan = await self.plan(spec, provider)
-        if not plan.candidates:
-            raise NoEligibleOfferError(f"No eligible offer:\n  {plan.explain()}")
-        best = plan.candidates[0]
-        return best.provider, best.offer
 
     async def submit(
         self,
@@ -235,7 +259,7 @@ class Scheduler:
     ) -> tuple[Provider, JobHandle]:
         """Submit ``workload`` to the best candidate. ``call_id`` groups the attempts of one call."""
         waited = False
-        keys = jobcontext.volume_keys(workload, self.config)
+        keys = jobcontext.volume_keys(workload)
         while True:
             plan = await self.plan(workload.resources, provider, exclude, keys)
             if plan.candidates or not plan.busy:
@@ -274,7 +298,8 @@ class Scheduler:
                 offer=candidate.offer,
                 timeout=workload.resources.timeout,
                 quota_name=candidate.quota.name if candidate.quota else None,
-                quota_rate=candidate.quota_rate,
+                quota_rate=(candidate.hourly_cost or 0.0) if candidate.quota else 0.0,
+                hourly_usd=candidate.hourly_cost,
                 call_id=call_id,
                 attempt=attempt,
             )

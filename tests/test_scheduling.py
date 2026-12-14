@@ -10,8 +10,8 @@ import neocompute as nc
 from neocompute.core.job import JobState
 from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import ComputeOffer, GPUOffer
-from neocompute.core.scheduler import TIER_CREDITS, TIER_FREE, TIER_PAID, TIER_QUOTA, get_scheduler
 from neocompute.core.state import StateStore
+from neocompute.engine.scheduler import TIER_CREDITS, TIER_FREE, TIER_PAID, get_scheduler
 from neocompute.errors import UnsupportedCapabilityError
 from neocompute.providers import register_provider
 from neocompute.providers.local import LocalProvider
@@ -72,22 +72,19 @@ def gpu_offer(**kw):
     return ComputeOffer(provider="x", name="gpu", cpu=8, memory_gb=32, gpu=GPUOffer(type="T4", count=1, vram_gb=16), **kw)
 
 
-GPU_HOURS = QuotaPolicy(name="gpu", unit="gpu_hours", limit=1.0, period="rolling_7d")
-CREDITS = QuotaPolicy(name="credits", unit="usd", limit=1.0, period="monthly")
+CREDITS = QuotaPolicy(name="credits", limit=1.0, period="monthly")
 
 
-def test_tiers_rank_free_then_quota_then_credits_then_paid():
+def test_tiers_rank_free_then_credits_then_paid():
     names = [
         fake_provider("t-paid", [gpu_offer(price_per_hour=0.2)]),
         fake_provider("t-credits", [gpu_offer(price_per_hour=0.5, quota="credits")], policies=[CREDITS]),
-        fake_provider("t-quota", [gpu_offer(price_per_hour=0.0, quota="gpu")], policies=[GPU_HOURS]),
         fake_provider("t-free", [gpu_offer(price_per_hour=0.0)]),
     ]
     nc.configure(auto_providers=names, free_only=False)
     plan = nc.plan(provider="auto", gpu=1, timeout=1800)
     assert [(c.provider.name, c.tier) for c in plan.candidates] == [
         ("t-free", TIER_FREE),
-        ("t-quota", TIER_QUOTA),
         ("t-credits", TIER_CREDITS),
         ("t-paid", TIER_PAID),
     ]
@@ -106,11 +103,11 @@ def test_smallest_sufficient_hardware_first():
 
 
 def test_quota_must_cover_full_timeout():
-    nc.configure(auto_providers=[fake_provider("t-q", [gpu_offer(price_per_hour=0.0, quota="gpu")], policies=[GPU_HOURS])])
+    nc.configure(auto_providers=[fake_provider("t-q", [gpu_offer(price_per_hour=1.0, quota="credits")], policies=[CREDITS])])
     assert nc.plan(provider="auto", gpu=1, timeout=3600).candidates
     plan = nc.plan(provider="auto", gpu=1, timeout=7200)
     assert not plan.candidates
-    assert "job may need 2.00 GPU-hours but 1.00 left" in plan.explain()
+    assert "job may need $2.00 of credit but $1.00 left" in plan.explain()
 
 
 def test_credit_offer_beyond_credit_is_paid():
@@ -128,7 +125,7 @@ def test_reservations_and_consumption(isolated_state):
     (status,) = nc.quotas(name)
     assert status.reserved == pytest.approx(0.5) and status.used == 0
     second = nap.spawn(0.5)
-    with pytest.raises(nc.NoEligibleOfferError, match="0.00 left"):
+    with pytest.raises(nc.NoEligibleOfferError, match=r"\$0.00 left"):
         nap.spawn(0.5)
     assert first.get(timeout=30) == second.get(timeout=30) == 0.5
     (status,) = nc.quotas(name)
@@ -182,17 +179,19 @@ def test_unavailable_providers_are_explained(monkeypatch):
 
 
 def test_quota_windows():
-    now = datetime(2026, 12, 3, 15, 30, tzinfo=timezone.utc)  # a Thursday
-    monthly = QuotaPolicy(name="m", unit="usd", limit=1, period="monthly")
+    now = datetime(2026, 12, 3, 15, 30, tzinfo=timezone.utc)
+    monthly = QuotaPolicy(name="m", limit=1)
     assert monthly.window_start(now) == datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert monthly.resets_at(now) == datetime(2027, 1, 1, tzinfo=timezone.utc)
-    weekly = QuotaPolicy(name="w", unit="gpu_hours", limit=1, period="weekly", reset_weekday=5)
-    assert weekly.window_start(now) == datetime(2026, 11, 28, tzinfo=timezone.utc)
-    assert weekly.resets_at(now) == datetime(2026, 12, 5, tzinfo=timezone.utc)
-    rolling = QuotaPolicy(name="r", unit="gpu_hours", limit=1, period="rolling_7d")
-    assert rolling.window_start(now) == datetime(2026, 11, 26, 15, 30, tzinfo=timezone.utc)
-    assert rolling.resets_at(now) is None
-    assert QuotaPolicy(name="n", unit="usd", limit=1, period="none").window_start(now) is None
+    once = QuotaPolicy(name="n", limit=1, period="once")
+    assert once.window_start(now) is None and once.resets_at(now) is None
+
+
+def test_unknown_provider_names_are_a_config_error():
+    with pytest.raises(nc.ConfigError, match="Unknown provider 'nope'"):
+        nc.plan(provider="nope")
+    nc.configure(auto_providers=["nope", "local"])  # one bad name in the list doesn't stop the others
+    assert "Unknown provider 'nope'" in nc.plan(provider="auto").explain()
 
 
 def test_old_database_is_migrated(tmp_path):

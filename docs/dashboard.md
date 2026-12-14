@@ -1,6 +1,6 @@
 # Dashboard
 
-A local web page showing your jobs, what they cost, free allowances, a price comparison across providers, and your providers and volumes.
+A local web page showing your jobs, where your money goes, free credits, a price comparison across providers, and your providers and volumes.
 
 ```bash
 ncpt dashboard               # starts the server and opens your browser
@@ -17,10 +17,10 @@ The sidebar switches pages. Each page has its own URL (`#/jobs`, `#/prices?gpu=A
 ### Overview
 
 - a range picker (7, 14, 30 or 90 days) that scopes everything below it
-- tiles: jobs, success rate (cancelled jobs don't count), GPU hours, spend at list price and the part actually paid, jobs running now, and your tightest free allowance
+- tiles: jobs, success rate (cancelled jobs don't count), GPU hours, spend at list price and the part actually paid, jobs running now, and your tightest free credit
 - activity per day, as jobs by outcome, GPU hours, hours or spend. Hover a day, or focus the chart and use the arrow keys, for its figures
-- free allowance meters (Kaggle GPU hours, Modal credit, GCP trial credit, Colab units, ...): what's left and when it resets or expires. Hover for what's used and what running jobs hold. When a provider's credits are still covering the whole bill (Modal reports this, not the balance left), it shows what they covered this month instead
-- usage by provider: jobs, failures, hours, GPU hours, list cost and paid. Click a row to see that provider's jobs
+- free credit meters (Modal, GCP trial, Colab units, ...): what's left and when it resets or expires. Hover for what's used and what running jobs hold. When a provider's credits are still covering the whole bill (Modal reports this, not the balance left), it shows what they covered this month instead
+- spend by provider: jobs, failures, hours, GPU hours, list cost and paid. Click a row to see that provider's jobs
 - needs attention: running jobs and recent failures
 
 ### Jobs
@@ -30,20 +30,32 @@ The sidebar switches pages. Each page has its own URL (`#/jobs`, `#/prices?gpu=A
 - jobs waiting in a provider's queue (Kaggle) show `queued 5m` instead of a duration. Queue time isn't counted as usage or cost anywhere
 - click a job for its details drawer:
   - **Output**: live output (follow, wrap, download)
-  - **Details**: provider, rate, cost so far, duration against its timeout, allowance used, failure kind, exit code
+  - **Details**: provider, rate, cost so far, duration against its timeout, credit used, failure kind, exit code
   - **Attempts**: every failover attempt of its call
+  - **Jobs it started**: for a [detached run](lib.md#detached-runs), its jobs and their state
   - **Error**: the remote traceback, if your function raised (opened first for failed jobs)
   - **Cancel job** (asks first), and a button to copy a link to the job
+
+### Spend
+
+What your jobs cost over 7, 14, 30 or 90 days, and who paid:
+
+- tiles: what **you** paid this month, what free credits covered, what running jobs cost per hour right now, the total for the range, and the average cost of a GPU hour
+- cost per day, stacked by provider. Hover a day for the split
+- where it went, by provider, function or GPU model, most expensive first. Click a row to see its jobs
+- the most expensive calls, with all their attempts added up. Click one to open it
+
+Figures are run time × hourly price. Start-up time, storage and tax are on the provider's bill and not here, and jobs with no known price are counted separately. It's the same data as `ncpt spend`.
 
 ### Prices
 
 Pick a GPU model (or CPU only) to compare across every provider set up here. Each model's chip shows its cheapest price per GPU-hour.
 
 - narrow by GPU count, minimum vCPUs and memory
-- set how many hours to run, to see the list cost and what it would cost **you** after free allowances and credits
+- set how many hours to run, to see the list cost and what it would cost **you** after free credits
 - compare by price per hour, per GPU-hour, or your cost
 - the chart ranks the offers, cheapest first. Hover a bar for the details
-- the table lists every matching offer, with tags for free offers, allowances, how many hours an allowance covers, offers `free_only` would block, providers outside `auto_providers`, and each offer's longest allowed job
+- the table lists every matching offer, with tags for free offers, how many hours a credit covers, offers `free_only` would block, providers outside `auto_providers`, and each offer's longest allowed job
 - RunPod and Vast.ai offers also show their cloud (*secure* or *community*) and how much is free right now (*plenty*, *some* or *few free*). Sold-out hardware and community offers you haven't enabled appear with *Include unavailable* checked, with the reason
 - providers that aren't set up are listed at the end, because their prices can't be read without credentials
 
@@ -51,7 +63,7 @@ This page asks every ready provider for its offers, not only those in `auto_prov
 
 ### Providers
 
-One card per provider: ready or not (and how to set it up, with the command to copy), capabilities, free allowances, and offers (the cheapest first; expand to see all).
+One card per provider: ready or not (and how to set it up, with the command to copy), capabilities, notes, and offers (the cheapest first; expand to see all).
 
 ### Volumes
 
@@ -66,9 +78,9 @@ Version, default and auto providers, `free_only`, home storage, state directory 
 | What | When |
 | --- | --- |
 | jobs, overview figures, an open job's output | every 2 to 3 seconds |
-| provider offers, prices and allowances | every minute, or when you press refresh (or `r`) |
+| provider offers, prices and credits | every minute, or when you press refresh (or `r`) |
 
-Offers and allowances can call provider APIs, so the server asks each provider at most once a minute. A provider that takes more than 45 seconds is reported as not answering, so it can't hold up the page. Polling pauses while the tab is hidden.
+Offers and credits can call provider APIs, so the server asks each provider at most once a minute. A provider that takes more than 45 seconds is reported as not answering, so it can't hold up the page. Polling pauses while the tab is hidden.
 
 ## Keyboard
 
@@ -76,7 +88,7 @@ Offers and allowances can call provider APIs, so the server asks each provider a
 | --- | --- |
 | `/` | search jobs |
 | `r` | refresh from providers |
-| `g` then `o`, `j`, `p`, `v`, `s` | go to Overview, Jobs, Prices, Volumes, Settings |
+| `g` then `o`, `j`, `m`, `p`, `v`, `s` | go to Overview, Jobs, Spend, Prices, Volumes, Settings |
 | `Esc` | close the job drawer |
 
 ## Links and theme

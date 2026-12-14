@@ -1,7 +1,22 @@
-"""The provider interface.
+"""The provider interface and the contract every provider meets.
 
 A provider runs ``Workload``s. It must be able to find a job again from its
 ``JobHandle`` alone, even in a new client process.
+
+The contract
+------------
+
+The same code behaves the same way on every provider. So each one:
+
+* supports custom images, code mounts, volumes, secrets, cancellation and logs
+  (only the local provider may lack custom images: it runs in your own environment);
+* reaches your home storage (``Config.home``) from its jobs, so writable
+  volumes and checkpoints live in one place no matter where a job runs and
+  failover can resume anywhere;
+* passes the conformance suite in ``tests/contract.py``: results, logs,
+  application errors, cancellation, writable volumes and checkpoints.
+
+The scheduler never places a job on a remote provider that can't reach the home.
 """
 
 from __future__ import annotations
@@ -25,8 +40,8 @@ if TYPE_CHECKING:
 class ProviderStore:
     """Storage that belongs to a provider and outlives its jobs (e.g. a Modal Volume).
 
-    Source volumes are built once per provider and kept here, and writable
-    volumes live here when there is no home storage.
+    Only a cache: source volumes are built once per provider and kept here.
+    Writable volumes and checkpoints always live in the home.
     """
 
     url: str
@@ -66,7 +81,7 @@ class Provider(ABC):
     async def offers(self) -> list[ComputeOffer]: ...
 
     def quota_policies(self) -> list[QuotaPolicy]:
-        """Free allowances that offers draw on through ``ComputeOffer.quota``."""
+        """Free credits that offers draw on through ``ComputeOffer.quota``."""
         return []
 
     async def live_usage(self) -> dict[str, float]:
@@ -82,7 +97,7 @@ class Provider(ABC):
         return None
 
     async def store(self) -> ProviderStore | None:
-        """The provider's own persistent storage, if it has one jobs can use."""
+        """The provider's own persistent storage, if it has one: a cache for source-volume builds."""
         return None
 
     def validate(self, workload: Workload) -> None:

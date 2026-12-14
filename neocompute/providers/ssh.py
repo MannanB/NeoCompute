@@ -17,13 +17,14 @@ environment variables, else ``ncpt login ssh``:
 
 The machine needs a POSIX shell (Linux or macOS) and internet access the first
 time, to install ``uv``, which installs the requested Python. Set ``python``
-to use an interpreter already there instead. Nothing else is needed: no cloud
-storage. Each job is sent over SSH as one bootstrap script (runtime, inputs
+to use an interpreter already there instead. Like every remote provider it
+needs a home the machine can reach, for writable volumes and checkpoints;
+job files themselves go over SSH. Each job is sent over SSH as one bootstrap script (runtime, inputs
 and mounts inline) into ``<workdir>/jobs/<job_id>/``, runs under ``nohup``
 (wrapped in ``timeout`` where the machine has it), and its result is read
 back over SSH. Secrets go in a private file the job deletes as it starts.
-Writable volumes, checkpoints and source volume builds live in
-``<workdir>/store`` on the machine, so they persist across jobs.
+Source volume builds are cached in ``<workdir>/store`` on the machine, so
+they persist across jobs.
 
 Offers come from the machine itself (CPU count, memory and ``nvidia-smi``),
 read once per ``probe_ttl`` seconds. CPU and memory requests are matched
@@ -41,17 +42,17 @@ import asyncio
 import os
 import shlex
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from neocompute.core import bundle
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import ConfigError, InfrastructureError
+from neocompute.providers._ssh import SshRunner, SshTarget, make_ssh_runner
 from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime import bootstrap
 
@@ -65,7 +66,6 @@ _ENV = {
     "password": "NEOCOMPUTE_SSH_PASSWORD",
     "key_file": "NEOCOMPUTE_SSH_KEY",
 }
-_PASSWORD_VAR = "NEOCOMPUTE_SSH_ASKPASS_VALUE"
 _EXIT_GRACE = 120.0  # seconds past the timeout before the client stops a job itself
 _PYTHON_MISMATCH = 3  # the bootstrap's exit code for a Python version mismatch
 
@@ -81,112 +81,6 @@ def settings(options: dict[str, Any]) -> dict[str, str]:
         if value not in (None, ""):
             found[key] = str(value)
     return found
-
-
-@dataclass(frozen=True)
-class SshTarget:
-    host: str
-    user: str | None = None
-    port: int | None = None
-    password: str | None = None
-    key_file: str | None = None
-
-    @classmethod
-    def parse(cls, values: dict[str, str]) -> SshTarget:
-        host, user, port = values["host"].strip(), values.get("user"), values.get("port")
-        if "@" in host:
-            given, _, host = host.rpartition("@")
-            user = user or given
-        if host.count(":") == 1:  # host:port (not an IPv6 address)
-            host, _, given_port = host.partition(":")
-            port = port or given_port
-        try:
-            port_number = int(port) if port else None
-        except ValueError:
-            raise ConfigError(f"SSH port must be a number, not {port!r}") from None
-        return cls(host, user or None, port_number, values.get("password"), values.get("key_file"))
-
-    @property
-    def label(self) -> str:
-        return f"{self.user + '@' if self.user else ''}{self.host}{f':{self.port}' if self.port else ''}"
-
-
-class SshRunner(Protocol):
-    def __call__(self, command: str, input: bytes | None = None, timeout: float = 60) -> tuple[int, bytes, str]:
-        """Run ``command`` on the machine; returns exit code, stdout and stderr (255: ssh itself failed)."""
-        ...
-
-
-def _control_dir() -> Path | None:
-    """A short directory for connection sockets (socket paths are limited to about 100 bytes)."""
-    if os.name == "nt":
-        return None
-    base = Path("/tmp") if Path("/tmp").is_dir() else Path(os.environ.get("TMPDIR", "/tmp"))
-    path = base / f"ncpt-ssh-{os.getuid()}"
-    try:
-        path.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(path, 0o700)
-    except OSError:
-        return None
-    return path
-
-
-def make_ssh_runner(
-    target: SshTarget,
-    askpass: Path,
-    ssh_binary: str = "ssh",
-    ssh_options: tuple[str, ...] = (),
-    multiplex: bool = True,
-) -> SshRunner:
-    argv = [ssh_binary, "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=30"]
-    env = dict(os.environ)
-    if target.password:
-        _write_askpass(askpass)
-        argv += ["-o", "NumberOfPasswordPrompts=1"]
-        env.update(SSH_ASKPASS=str(askpass), SSH_ASKPASS_REQUIRE="force", DISPLAY=env.get("DISPLAY", ":0"))
-        env[_PASSWORD_VAR] = target.password
-    else:
-        argv += ["-o", "BatchMode=yes"]  # never stop to ask for anything
-    control = _control_dir() if multiplex else None
-    if control is not None:
-        argv += ["-o", "ControlMaster=auto", "-o", f"ControlPath={control}/%C", "-o", "ControlPersist=120"]
-    if target.key_file:
-        argv += ["-i", str(Path(target.key_file).expanduser()), "-o", "IdentitiesOnly=yes"]
-    if target.port:
-        argv += ["-p", str(target.port)]
-    if target.user:
-        argv += ["-l", target.user]
-    for option in ssh_options:
-        argv += ["-o", option]
-    argv += ["--", target.host]
-
-    def run(command: str, input: bytes | None = None, timeout: float = 60) -> tuple[int, bytes, str]:
-        try:
-            proc = subprocess.run(
-                [*argv, command],
-                input=input if input is not None else b"",
-                capture_output=True,
-                timeout=timeout,
-                env=env,
-                **({"start_new_session": True} if os.name != "nt" else {}),  # no terminal: askpass is used
-            )
-        except subprocess.TimeoutExpired:
-            return 255, b"", "ssh timed out"
-        except OSError as exc:
-            return 255, b"", f"could not run ssh: {exc}"
-        return proc.returncode, proc.stdout, proc.stderr.decode(errors="replace")
-
-    return run
-
-
-def _write_askpass(path: Path) -> None:
-    """A script that prints the password from the environment; it holds no secret itself."""
-    script = f'#!/bin/sh\nprintf \'%s\\n\' "${_PASSWORD_VAR}"\n'
-    if path.exists() and path.read_text(encoding="utf-8") == script:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(script, encoding="utf-8")
-    os.chmod(path, 0o700)
 
 
 _PROBE = r"""printf 'home=%s\n' "$HOME"
@@ -322,14 +216,6 @@ class SshProvider(Provider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,  # if the machine has one; offers say
-            custom_images=True,
-            code_mounts=True,
-            volumes=True,
-            secrets=True,
-            cancellation=True,
-            logs=True,
-            quota_discovery=False,
-            max_timeout=None,
             max_concurrency=self.max_concurrency,
             notes=(f"Runs on {self.target.label}; CPU and memory are the whole machine's, not reserved.",),
         )

@@ -206,12 +206,12 @@ class LocalProvider(Provider):
 
         root = options.pop("root", config.state_dir / "local")
         options.setdefault("store_dir", local_store_dir(config))
-        if config.storage is None:
+        if config.home is None:
             options.setdefault("storage_dir", config.state_dir / "storage")
-        elif "://" not in config.storage or config.storage.startswith("file://"):
+        elif "://" not in config.home or config.home.startswith("file://"):
             from neocompute.storage import local_path
 
-            options.setdefault("storage_dir", local_path(config.storage))
+            options.setdefault("storage_dir", local_path(config.home))
         return cls(root, **options)
 
     # Discovery
@@ -223,13 +223,6 @@ class LocalProvider(Provider):
         return Capabilities(
             gpu=bool(self._gpus()),
             custom_images=self.mode == "docker",
-            code_mounts=True,
-            volumes=True,
-            secrets=True,
-            cancellation=True,
-            logs=True,
-            quota_discovery=False,
-            max_timeout=None,
             max_concurrency=self.max_concurrency,
             notes=(
                 ("Subprocess mode uses the host Python environment; mounts are reached via resolve_path.",)

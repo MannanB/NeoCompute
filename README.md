@@ -17,7 +17,9 @@
 
 ---
 
-NeoCompute is a local-first Python library with a Modal-style API. Decorate a function, call `.remote()`, and it runs on Kaggle, Modal, Hugging Face Jobs, Lightning AI, Google Cloud, Colab, Thunder Compute, RunPod, Vast.ai, your own machine, or any machine you can SSH into. The scheduler picks the cheapest provider that fits, drawing on free allowances and credits before anything that costs money. **It never spends money unless you turn that on.**
+**Modal's API, running on your own accounts.** NeoCompute is a local-first Python library: decorate a function, call `.remote()`, and it runs on your machine, any machine you can SSH into, Modal, Kaggle, Colab, Hugging Face Jobs, Lightning AI, Google Cloud, Thunder Compute, RunPod or Vast.ai. The scheduler picks the cheapest one that fits, using free hardware and credits before anything that costs money. **It never spends money unless you turn that on.**
+
+Everything that must outlive a job (writable volumes and checkpoints) lives in **one bucket you own**, your *home*. So the same code behaves the same way on every provider, and a job that loses its machine resumes on another one.
 
 ```python
 import neocompute as nc
@@ -35,11 +37,14 @@ print(train.remote(3e-4))          # runs on the best free GPU you have access t
 
 ## Why NeoCompute
 
-- **Free first.** Offers are ranked free → free allowance → free credit → paid. With `free_only` (the default), paid offers and offers whose price is unknown are never used, and a job runs only if the allowance covers its **entire** timeout.
-- **One API, many providers.** The same function runs locally, on a Kaggle kernel, a Modal container or a Cloud Batch VM. Each provider states what it can't do, and the scheduler routes around it instead of quietly doing something different.
-- **Failover.** If a machine dies or a job vanishes, the call is resubmitted to the next best offer. Your code resumes from its last `nc.checkpoint`. Errors in your own code are never retried.
-- **Volumes that follow the job.** Datasets and models are built where the job runs (from Hugging Face, a URL, a local folder or a function). Writable volumes are shared through storage you own (`s3://`, `gs://` or `hf://buckets/`).
-- **Your machine is the control plane.** Job history lives in local SQLite. There's no server to run and no account to create: a CLI and a local dashboard show every job, attempt, quota and volume.
+- **Free first.** Offers are ranked free → free credit → paid. With `free_only` (the default), paid offers and offers whose price is unknown are never used, and a job runs only if the credit covers its **entire** timeout.
+- **See where the money goes.** `ncpt spend` and the dashboard show what every job cost, by provider, function and GPU, and whether you, a free credit or nobody paid for it. The same place compares live prices across providers.
+- **One contract, many providers.** Every provider runs the same conformance suite: results, logs, exceptions, cancel, writable volumes and checkpoints. Code that works on one works on the next.
+- **One home.** Writable volumes and checkpoints live in your bucket (`s3://`, `gs://` or `hf://buckets/`), never inside one provider. Switch providers and nothing is lost.
+- **Failover.** If a machine dies or a job vanishes, the call is resubmitted to the next best offer. Your code resumes from its last `nc.checkpoint`, on any provider. Errors in your own code are never retried.
+- **Spot machines without the pain.** `spot=True` runs on spot capacity from RunPod, Vast.ai, Google Cloud and Lightning. When a machine is taken back, the job saves, moves to the next best offer on any provider and resumes from its checkpoint. It falls back to on-demand if spot runs out.
+- **Datasets that follow the job.** Source volumes are built where the job runs (from Hugging Face, a URL, a local folder or a function) and cached by providers that can keep them.
+- **No server, and you can still close your laptop.** Job history lives in local SQLite; there's nothing to host and no account to create. `ncpt run --detach script.py` runs the script itself on a small machine that stays on, and its jobs show up in your history when you're back.
 
 ## Quickstart
 
@@ -47,26 +52,29 @@ print(train.remote(3e-4))          # runs on the best free GPU you have access t
 
 ```bash
 pip install neocompute                       # core + local provider, CLI and dashboard
-pip install 'neocompute[kaggle,modal]'       # add the providers you use (or [all])
+pip install 'neocompute[modal,s3]'           # add the providers you use (or [all])
 ```
 
-**2. Log in to a provider or two**
+**2. Set your home and log in to a provider or two**
 
 ```bash
-ncpt init                 # writes a config, shows every provider and whether you're logged in
-ncpt login kaggle         # paste your API token when asked
-ncpt login ssh            # or use a machine of your own over SSH (keys or a password)
-modal token new           # Modal, Google Cloud and Colab use their own sign-in
+ncpt init                              # writes a config, shows every provider and whether you're logged in
+ncpt home s3://my-bucket/neocompute    # the bucket for volumes and checkpoints (or gs://, hf://buckets/)
+ncpt login ssh                         # a machine of your own over SSH (keys or a password)
+modal token new                        # Modal and Google Cloud use their own sign-in
 ```
+
+Local jobs work without a home; every remote provider needs one.
 
 **3. Let neocompute choose**
 
-`ncpt init` wrote `~/.neocompute/config.toml` (or run `ncpt config init`). Name the providers it may pick from:
+`ncpt init` wrote `~/.neocompute/config.toml`. With `provider = "auto"`, the scheduler picks from every provider you're logged in to. To narrow it, name them:
 
 ```toml
 # ~/.neocompute/config.toml
 provider = "auto"
-auto_providers = ["local", "kaggle", "modal"]
+home = "s3://my-bucket/neocompute"
+auto_providers = ["local", "ssh", "kaggle", "modal"]
 free_only = true
 ```
 
@@ -94,7 +102,8 @@ if __name__ == "__main__":
 **5. Watch it**
 
 ```bash
-ncpt overview                   # jobs, spend, free allowances and failures at a glance (--watch)
+ncpt overview                   # jobs, spend, free credits and failures at a glance (--watch)
+ncpt spend --by function        # what it all cost, and who paid
 ncpt plan --gpu 1 --timeout 900 # where it would run, and why not elsewhere
 ncpt prices A100 --hours 10     # compare one GPU's price across your providers
 ncpt jobs                       # recent jobs (--watch)
@@ -104,30 +113,42 @@ ncpt dashboard                  # everything in the browser
 
 The CLI is `ncpt` (`python -m neocompute` works too).
 
+**6. Walk away**
+
+```bash
+ncpt run --detach sweep.py --lr 3e-4    # the script runs elsewhere; close this machine
+ncpt logs call-…                        # later: what it printed
+ncpt status call-…                      # and the jobs it started
+```
+
+Jobs on a provider never need your machine. The script that starts them does: it waits, collects results and moves jobs whose machine is lost. `--detach` runs that script as a small CPU job too, on a box of yours or a provider. See [Detached runs](docs/lib.md#detached-runs).
+
 ## Providers
 
-| Provider | Free compute | GPUs | Cancel | Volumes kept between jobs | Writable volumes and checkpoints | Login |
-| --- | --- | --- | --- | --- | --- | --- |
-| `local` | your machine | whatever it has | ✅ | ✅ | ✅ | none |
-| `ssh` | any machine you can SSH into | whatever it has | ✅ | ✅ kept on the machine | ✅ | `ncpt login ssh` |
-| `kaggle` | CPU; ~30 GPU-h/week | 2× T4 | ❌ | ❌ rebuilt each job | ❌ | `ncpt login kaggle` |
-| `modal` | $30/month credit | T4 to B200 | ✅ | ✅ Modal Volume | ✅ | `modal token new` |
-| `huggingface` | plan credits (if set) | HF Jobs flavors | ✅ | ✅ your HF bucket | ✅ | `ncpt login huggingface` |
-| `lightning` | monthly credit | T4, L4, L40S, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `ncpt login lightning` |
-| `gcp` | ~$300 trial credit | T4, L4, A100 (paid account) | ✅ | ✅ if the home is `gs://` | needs a home | `gcloud auth application-default login` |
-| `colab` | none: your compute units | T4, L4, G4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `colab usage` (browser sign-in) |
-| `thunder` | none: paid hourly | T4, A100, H100 | ✅ | ❌ rebuilt each job | needs a home | `ncpt login thunder` |
-| `runpod` | none: paid hourly | whatever is in stock, secure or community cloud | ✅ | ✅ with a network volume | needs a home | `ncpt login runpod` |
-| `vast` | none: paid hourly | whatever is on the market, secure or community cloud | ✅ | ✅ with a volume (pins jobs to its machine) | needs a home | `ncpt login vast` |
+| Provider | Free compute | GPUs | Login |
+| --- | --- | --- | --- |
+| `local` | your machine | whatever it has | none |
+| `ssh` | any machine you can SSH into | whatever it has | `ncpt login ssh` |
+| `kaggle` | CPU, and about 30 GPU hours a week | 2× T4 | `ncpt login kaggle` |
+| `modal` | $30/month credit | T4 to B200 | `modal token new` |
+| `huggingface` | plan credits (if set) | HF Jobs flavors | `ncpt login huggingface` |
+| `lightning` | monthly credit | T4, L4, L40S, A100, H100 | `ncpt login lightning` |
+| `gcp` | ~$300 trial credit | T4, L4, A100 (paid account) | `gcloud auth application-default login` |
+| `colab` | none: your compute units | T4 to H100 | `colab usage` (browser sign-in) |
+| `thunder` | none: paid hourly | T4, A100, H100 | `ncpt login thunder` |
+| `runpod` | none: paid hourly | whatever is in stock | `ncpt login runpod` |
+| `vast` | none: paid hourly | whatever is on the market | `ncpt login vast` |
 
-`remote`, `spawn`, `map`, failover, logs and `nc.plan` work everywhere. A *home* is storage you own (`Config.home`) that carries writable volumes, checkpoints and job files. Lightning, GCP, Colab, Thunder, RunPod and Vast.ai need one to run at all. Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
+Every provider keeps [the contract](docs/providers.md#the-contract): custom images, code mounts, volumes, secrets, cancel and logs all work, and writable volumes and checkpoints live in your home.
+
+Limits, options, pricing rules and login details for each provider are in [docs/providers.md](docs/providers.md).
 
 ## How it decides where to run
 
-1. Each provider lists **offers**: hardware, price per hour, and the allowance it draws from.
+1. Each provider lists **offers**: hardware, price per hour, and the credit it draws from. A remote provider whose jobs can't reach your home is skipped.
 2. Offers that can't meet the request (GPU type and count, VRAM, CPU, memory, timeout, required capabilities) are dropped.
-3. The rest are ranked by **cost tier**, then by the smallest hardware that fits, then by whether the provider already holds the job's data, then by price and your provider order.
-4. With `free_only`, the paid tier is excluded and **unknown prices count as paid**. An allowance must cover the job's full timeout, and running jobs hold their share in reserve.
+3. The rest are ranked by **cost tier**, then by the smallest hardware that fits, then by whether the provider already holds the job's data, then by price and your provider order. Spot offers take part only if the function allows them (`spot=True`), and rank lower after being taken back.
+4. With `free_only`, the paid tier is excluded and **unknown prices count as paid**. A credit must cover the job's full timeout, and running jobs hold their share in reserve.
 
 `ncpt plan` and `nc.plan(...).explain()` print the ranking and the reason each rejected offer was turned down.
 
@@ -135,16 +156,28 @@ The CLI is `ncpt` (`python -m neocompute` works too).
 
 | | |
 | --- | --- |
-| [Python library](docs/lib.md) | `App`, functions, `Image`, `Volume`, checkpoints, failover, configuration, errors |
+| [Python library](docs/lib.md) | `App`, functions, `Image`, `Volume`, checkpoints, failover, detached runs, configuration, errors |
 | [Providers](docs/providers.md) | each provider in depth: capabilities, costs, limits, options and how to log in |
 | [CLI](docs/cli.md) | every `ncpt` command |
 | [Dashboard](docs/dashboard.md) | the local web dashboard |
 
 ## Project status
 
-Alpha. The local provider is fully tested. The remote adapters are written against each provider's current SDK or API and tested with fakes that run the real generated job scripts, but most have not yet run against live accounts. Opt-in integration tests run them for real (see [Development](#development)). APIs may change before 1.0.
+Alpha. Every provider passes the conformance suite (`tests/contract.py`) against a fake that runs the real generated job scripts, but most have not yet run against live accounts. `scripts/live_test.py` runs the same suite for real (see [Development](#development)). APIs may change before 1.0.
 
 ## Development
+
+```text
+neocompute/
+  api/         App, functions, images, volumes: what your code imports
+  engine/      choosing an offer, following a call through failures, detached runs
+  providers/   one adapter per provider
+  core/        jobs, offers, credits, the SQLite history
+  runtime/     the part that runs on the remote machine (standard library + cloudpickle)
+  storage/     the home: S3, GCS, Hugging Face buckets, a directory
+  admin/       what the CLI and dashboard show: jobs, spend, prices, setup
+  cli/  dashboard/
+```
 
 ```bash
 git clone https://github.com/MannanB/NeoCompute && cd NeoCompute

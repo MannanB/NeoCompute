@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 import neocompute as nc
+import contract
 from neocompute.core.job import FailureKind, JobHandle, JobState
 from neocompute.providers import get_provider, register_provider
 from neocompute.providers.lightning import LightningProvider
@@ -98,6 +99,7 @@ class FakeLightning:
     def __init__(self, workdir: Path, shims: Path, prices: dict[str, float]):
         self.workdir, self.shims, self.prices = workdir, shims, prices
         self.jobs: dict[str, dict] = {}
+        self.interruptible: dict[str, bool] = {}
         self.Machine = SimpleNamespace(
             CPU=SimpleNamespace(slug="cpu-4"),
             T4=SimpleNamespace(slug="lit-t4-1"),
@@ -129,6 +131,7 @@ class FakeLightning:
                 with open(log, "wb") as out:
                     proc = subprocess.Popen(["sh", "-c", command], env=_env(sdk.shims, env), stdout=out, stderr=subprocess.STDOUT)
                 _procs.append(proc)
+                sdk.interruptible[name] = interruptible
                 sdk.jobs[name] = {"proc": proc, "log": log, "machine": machine, "env": env, "started": datetime.now(timezone.utc), "stopped": None, "deleted": False}
                 return SimpleNamespace(id=f"id-{name}")
 
@@ -167,7 +170,7 @@ class FakeLightning:
 
 
 @pytest.fixture
-def lightning(tmp_path, shims, storage):
+def lightning(tmp_path, shims, storage, remote_home):
     sdk = FakeLightning(tmp_path, shims, {"cpu-4": 0.10, "lit-t4-1": 0.68})
 
     class FakeLightningProvider(LightningProvider):
@@ -209,7 +212,7 @@ def test_lightning_needs_remote_storage(tmp_path):
             return cls(config.state_dir / "l", sdk=FakeLightning(tmp_path, tmp_path, {}))
 
     register_provider("lightning-nostore", NoStorage)
-    assert "set Config.storage" in nc.plan(provider="lightning-nostore").explain()
+    assert "needs a home" in nc.plan(provider="lightning-nostore").explain()
 
 
 def test_lightning_end_to_end(lightning):
@@ -304,7 +307,7 @@ def fake_ssh(home: Path, shims: Path):
 
 
 @pytest.fixture
-def thunder(tmp_path, shims, storage):
+def thunder(tmp_path, shims, storage, remote_home):
     api = FakeThunderApi()
     ssh = fake_ssh(tmp_path / "home", shims)
 
@@ -359,7 +362,7 @@ def test_thunder_cancel_deletes_instance(thunder):
 def test_thunder_timeout_exit_code(thunder, tmp_path):
     provider = get_provider("thunder-fake")
     handle = JobHandle(job_id="job-t", provider="thunder-fake", provider_job_id="9", data={"prefix": "jobs/job-t"})
-    status = asyncio.run(provider._finish(handle, {"started_at": time.time() - 5}, 124, None))
+    status = asyncio.run(provider.finish(handle, {"started_at": time.time() - 5}, 124, None))
     assert status.failure is FailureKind.TIMEOUT
     assert asyncio.run(provider.status(handle)).failure is FailureKind.TIMEOUT  # remembered
 
@@ -369,3 +372,31 @@ def test_thunder_rejects_free_prices(tmp_path):
 
     with pytest.raises(ConfigError, match="positive"):
         ThunderProvider(tmp_path, prices={"t4": 0})
+
+
+def test_lightning_meets_the_contract(lightning):
+    nc.configure(providers={"lightning-fake": {"monthly_credits_usd": 15}})
+    contract.check("lightning-fake")
+
+
+def test_thunder_meets_the_contract(thunder):
+    nc.configure(free_only=False, providers={"thunder-fake": {"prices": {"t4": 0.27, "h100": 2.5}}})
+    contract.check("thunder-fake")
+
+
+def test_lightning_spot_offers(lightning):
+    offers = {o.name: o for o in asyncio.run(get_provider("lightning-fake").offers())}
+    assert offers["spot/T4"].spot and offers["spot/T4"].price_per_hour == pytest.approx(0.68 / 3)
+    assert "spot/L4" not in offers  # not listed by the teamspace
+
+
+def test_lightning_spot_contract(lightning):
+    def preempt(handle):
+        job = lightning.jobs[handle.data["name"]]
+        assert lightning.interruptible[handle.data["name"]]
+        job["proc"].terminate()
+        job["proc"].wait(timeout=60)
+        job["stopped"] = True  # evicted: Stopped, though nobody asked
+
+    nc.configure(free_only=False)
+    contract.check_spot("lightning-fake", preempt)

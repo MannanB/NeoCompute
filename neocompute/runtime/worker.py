@@ -22,13 +22,15 @@ Job directory protocol:
 Stages: ``prepare`` (environment setup and volume download; an
 infrastructure problem), ``build`` (a volume's source function raised),
 ``load``, ``execute`` and ``serialize`` (application problems), and
-``commit`` (the final commit of writable volumes).
+``commit`` (the final commit of writable volumes). ``interrupted`` means the
+machine asked the job to stop first (see ``neocompute.runtime.interrupt``).
 
 ``context.json`` (optional) names the logical call, the volumes to sync and
 the checkpoint location; see ``neocompute.runtime.context``.
 
-Exit code: 0 on success and 1 on failure. In ``--job-url`` mode, 0 means a
-result was delivered, whatever it says. A missing result means the worker
+Exit code: 0 on success, 143 if interrupted and 1 on any other failure. In
+``--job-url`` mode, 0 means a result was delivered, whatever it says, and 143
+still means interrupted. A missing result means the worker
 never finished, which the client treats as an infrastructure failure.
 
 This module needs only the standard library and cloudpickle (plus fsspec
@@ -42,14 +44,17 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import traceback
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from neocompute.runtime import context, serialization, volumes
+from neocompute.runtime import context, interrupt, serialization, volumes
 from neocompute.runtime.paths import ENV_PATH_MAP
 
 PAYLOAD_FILE = "payload.pkl"
@@ -57,6 +62,10 @@ RESULT_FILE = "result.pkl"
 MANIFEST_FILE = "manifest.json"
 ENV_JOB_DIR = "NEOCOMPUTE_JOB_DIR"
 ENV_STORAGE_OPTIONS = "NEOCOMPUTE_STORAGE_OPTIONS"
+CANCEL_FILE = "cancel"
+"""Written next to the job's files to stop it, on providers with no way to stop a job."""
+ENV_WATCH_CANCEL = "NEOCOMPUTE_WATCH_CANCEL"
+CANCEL_POLL_SECONDS, CANCEL_GRACE = 10.0, 30.0
 FS_DIR = "fs"
 
 
@@ -149,34 +158,37 @@ def prepare(job_dir: Path) -> None:
 
 
 def run(job_dir: Path) -> int:
-    result_path = job_dir / RESULT_FILE
+    """Run the call in ``job_dir`` and write ``result.pkl``. Returns the exit code."""
+    with interrupt.guard():
+        return _run(job_dir, job_dir / RESULT_FILE)
+
+
+def _run(job_dir: Path, result_path: Path) -> int:
+    stage = "prepare"
     try:
         prepare(job_dir)
-    except volumes.SourceBuildError as exc:  # the user's source function raised
-        _write(result_path, serialization.dumps(_failure("build", exc.__cause__ or exc)))
-        return 1
-    except BaseException as exc:
-        _write(result_path, serialization.dumps(_failure("prepare", exc)))
-        return 1
-
-    try:
+        stage = "load"
         fn, args, kwargs = serialization.loads_call((job_dir / PAYLOAD_FILE).read_bytes())
-    except BaseException as exc:
-        _write(result_path, serialization.dumps(_failure("load", exc)))
-        return 1
-
-    ctx = context.current()
-    try:
+        stage = "execute"
         value = fn(*args, **kwargs)
+        interrupt.disarm()
     except BaseException as exc:  # includes SystemExit raised by user code
+        interrupt.disarm()
+        ctx = context.current() if stage == "execute" else None
         if ctx is not None:  # keep what the function wrote, as a container shutdown would
             try:
                 ctx.finish()
             except Exception as commit_exc:
                 print(f"[neocompute] could not commit volumes: {commit_exc}", flush=True)
-        _write(result_path, serialization.dumps(_failure("execute", exc)))
+        if interrupt.requested():  # whatever was raised, the machine stopping is the cause
+            _write(result_path, serialization.dumps(_failure("interrupted", exc)))
+            return interrupt.EXIT_INTERRUPTED
+        if isinstance(exc, volumes.SourceBuildError):  # the user's source function raised
+            stage, exc = "build", exc.__cause__ or exc
+        _write(result_path, serialization.dumps(_failure(stage, exc)))
         return 1
 
+    ctx = context.current()
     try:
         data = serialization.dumps({"ok": True, "value": value, "checkpointed": bool(ctx and ctx.checkpointed)})
     except BaseException as exc:
@@ -193,6 +205,20 @@ def run(job_dir: Path) -> int:
     return 0
 
 
+def _watch_cancel(fs: Any, path: str) -> None:
+    """Stop this process when ``path`` appears: politely first, so volumes are committed."""
+    while True:
+        try:
+            fs.cat_file(path)
+            break
+        except Exception:  # not there, or the storage is briefly unreachable
+            time.sleep(CANCEL_POLL_SECONDS)
+    print("[neocompute] cancelled", flush=True)
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(CANCEL_GRACE)
+    os._exit(interrupt.EXIT_INTERRUPTED)
+
+
 def run_remote(
     *,
     job_url: str | None = None,
@@ -201,7 +227,8 @@ def run_remote(
     output_dir: str | os.PathLike[str] | None = None,
     storage_options: dict[str, Any] | None = None,
 ) -> int:
-    """Fetch a job from storage or ``files``, run it, and deliver ``result.pkl``. Returns 0 if a result was delivered."""
+    """Fetch a job from storage or ``files``, run it, and deliver ``result.pkl``. Returns 0 if a result was delivered, or 143 if
+    the machine interrupted the call."""
     job_dir = Path(work_dir or tempfile.mkdtemp(prefix="neocompute-job-"))
     job_dir.mkdir(parents=True, exist_ok=True)
     if storage_options:
@@ -224,8 +251,10 @@ def run_remote(
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
 
+    if fs is not None and os.environ.get(ENV_WATCH_CANCEL):
+        threading.Thread(target=_watch_cancel, args=(fs, f"{root}/{CANCEL_FILE}"), name="neocompute-cancel", daemon=True).start()
     os.environ[ENV_JOB_DIR] = str(job_dir)
-    run(job_dir)
+    code = run(job_dir)
     result = job_dir / RESULT_FILE
     if not result.exists():
         return 1
@@ -234,7 +263,7 @@ def run_remote(
     if output_dir:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
         shutil.copyfile(result, Path(output_dir) / RESULT_FILE)
-    return 0
+    return code if code == interrupt.EXIT_INTERRUPTED else 0
 
 
 def main(argv: list[str] | None = None) -> None:

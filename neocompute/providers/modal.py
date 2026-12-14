@@ -112,13 +112,6 @@ class ModalProvider(Provider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,
-            custom_images=True,
-            code_mounts=True,
-            volumes=True,
-            secrets=True,
-            cancellation=True,
-            logs=True,
-            quota_discovery=True,
             max_timeout=MAX_TIMEOUT,
             max_concurrency=self.max_concurrency,
         )
@@ -168,7 +161,6 @@ class ModalProvider(Provider):
         return [
             QuotaPolicy(
                 name=QUOTA_NAME,
-                unit="usd",
                 limit=self.monthly_credits_usd,
                 period="monthly",
                 reporting_lag_seconds=6 * 3600,

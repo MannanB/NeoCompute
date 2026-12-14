@@ -23,8 +23,13 @@ with a T4, a G2 (L4) or an A2 (A100), with GPU drivers installed by Batch.
 The task script installs ``uv``, which installs the requested Python, and
 runs the bootstrap; ``max_run_duration`` is the job's timeout, so Batch
 stops the VM even if this client goes away. Batch deletes the VM when the
-task ends. Job files travel through ``Config.storage``; ``gs://`` buckets
+task ends. Job files travel through your home; ``gs://`` buckets
 are reached with the VM's service account, so no key is sent anywhere.
+
+**Spot.** Every machine is also offered as a Spot VM (``spot/t4``), priced from
+the catalog's Spot SKUs; a machine without an exact Spot price has no spot
+offer. Google announces a preemption on the VM's metadata server up to 30
+seconds ahead; the worker watches for it, so the job can save first.
 
 Prices: the Compute Engine SKU catalog is read once a day (vCPU, memory
 and GPU SKUs for the region, on-demand or Spot). A SKU must match exactly
@@ -37,8 +42,8 @@ unavailable, with the reason.
 Options: ``project`` (default: ``GOOGLE_CLOUD_PROJECT`` or the ADC project),
 ``region`` ("us-central1"), ``credit_usd``, ``credit_as_of``,
 ``credit_expires`` (ISO dates; all three needed to use the credit),
-``machines`` (default all), ``spot`` (False), ``prices`` (machine ->
-USD/hour, replaces the catalog), ``price_margin`` (1.15), ``boot_disk_gb``
+``machines`` (default all), ``prices`` (machine -> USD/hour, replaces the
+catalog; ``"spot/t4"`` for a Spot price), ``price_margin`` (1.15), ``boot_disk_gb``
 (50), ``service_account``, ``max_concurrency`` (4).
 """
 
@@ -53,20 +58,18 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from neocompute.core import bundle
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.quota import QuotaPolicy
-from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
+from neocompute.core.resources import SPOT_PREFIX, Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
-from neocompute.errors import ConfigError, InfrastructureError
-from neocompute.providers.base import Provider, ProviderStore
+from neocompute.errors import ConfigError
+from neocompute.providers._remote import HomeProvider, Shipment
+from neocompute.providers.base import ProviderStore
 from neocompute.runtime import bootstrap
-from neocompute.storage import ArtifactStore, Storage, open_storage
-
-if TYPE_CHECKING:
-    from neocompute.config import Config
+from neocompute.runtime.interrupt import ENV_NOTICE_URL, EXIT_INTERRUPTED
+from neocompute.storage import Storage
 
 QUOTA_NAME = "gcp_credit"
 COMPUTE_SERVICE = "services/6F81-5844-456A"  # Compute Engine in the Cloud Billing catalog
@@ -74,6 +77,8 @@ _CATALOG_TTL = 86400.0
 _QUOTA_TTL = 600.0
 # Batch's reserved exit codes (50001-59999).
 EXIT_PREEMPTED = 50001
+EXIT_VM_LOST = 50002  # no more reports from the VM: on Spot, usually a preemption Batch didn't see
+NOTICE_URL = "http://metadata.google.internal/computeMetadata/v1/instance/preempted"
 EXIT_TIMEOUT = 50005
 
 # Catalog entries that are never the plain on-demand or Spot price of a VM part.
@@ -316,8 +321,9 @@ def task_script(bootstrap_script: str, python_version: str, requirements: Iterab
     )
 
 
-class GcpProvider(Provider):
+class GcpProvider(HomeProvider):
     name = "gcp"
+    label = "Google Cloud"
 
     def __init__(
         self,
@@ -329,7 +335,7 @@ class GcpProvider(Provider):
         credit_as_of: str | date | datetime | None = None,
         credit_expires: str | date | datetime | None = None,
         machines: tuple[str, ...] | list[str] = tuple(MACHINES),
-        spot: bool = False,
+        spot: bool | None = None,
         prices: dict[str, float] | None = None,
         price_margin: float = 1.15,
         boot_disk_gb: int = 50,
@@ -343,6 +349,11 @@ class GcpProvider(Provider):
             raise ConfigError(f"Unknown gcp machines {unknown}; known: {', '.join(MACHINES)}")
         if price_margin < 1:
             raise ConfigError("gcp: price_margin must be at least 1")
+        if spot is not None:
+            raise ConfigError(
+                "gcp: the spot option moved: use @app.function(spot=True) or \"only\", "
+                "or spot = true at the top level of the config for every function"
+            )
         self.prices = {k: float(v) for k, v in (prices or {}).items()}
         if any(v <= 0 for v in self.prices.values()):
             raise ConfigError("gcp: prices must be positive USD per hour")
@@ -354,24 +365,15 @@ class GcpProvider(Provider):
                 "gcp: credit_usd needs credit_as_of (when you read the balance) and credit_expires "
                 "(from the billing console), so neocompute never counts more credit than you have"
             )
-        self.root = Path(root).expanduser().absolute()
+        super().__init__(root, storage, max_concurrency)
         self.project = project or os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("CLOUDSDK_CORE_PROJECT")
         self.region = region
         self.machines = tuple(machines)
-        self.spot = spot
         self.price_margin = price_margin
         self.boot_disk_gb = boot_disk_gb
         self.service_account = service_account
-        self.max_concurrency = max_concurrency
-        self._storage = storage
         self._api = api
         self._quota_cache: tuple[float, dict[str, float]] | None = None
-
-    @classmethod
-    def from_config(cls, options: dict[str, Any], config: Config) -> GcpProvider:
-        root = options.pop("root", config.state_dir / "gcp")
-        storage = open_storage(config.storage, **config.storage_options) if config.storage else None
-        return cls(root, storage=storage, **options)
 
     @classmethod
     def availability(cls, options: dict[str, Any]) -> str | None:
@@ -391,17 +393,6 @@ class GcpProvider(Provider):
             self._api = GcpApi(self.project, self.region)
         return self._api
 
-    def storage(self) -> Storage:
-        storage = self._storage
-        reason = None if storage is None else storage.reachable_from(self.name)
-        if storage is None or reason is not None:
-            raise ConfigError(
-                "The gcp provider moves job files through storage: set Config.storage to a gs:// bucket "
-                "(reached with the VM's service account) or s3:// / hf://buckets/..."
-                + (f" ({reason})" if reason else "")
-            )
-        return storage
-
     async def store(self) -> ProviderStore | None:
         """The ``gs://`` storage, if that is what is configured: jobs reach it with the VM's account."""
         storage = self._storage
@@ -420,13 +411,7 @@ class GcpProvider(Provider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,
-            custom_images=True,
-            code_mounts=True,
-            volumes=True,
-            secrets=True,
-            cancellation=True,
-            logs=True,
-            quota_discovery=False,
+            spot=True,
             max_timeout=7 * 24 * 3600,
             max_concurrency=self.max_concurrency,
             notes=(
@@ -458,21 +443,25 @@ class GcpProvider(Provider):
         return self._quota_cache[1]
 
     async def offers(self) -> list[ComputeOffer]:
-        self.storage()
         needs_catalog = any(m not in self.prices for m in self.machines)
         skus = await self._skus() if needs_catalog else []
         quota = await self._gpu_quota()
         offers = []
-        for name in self.machines:
-            machine = MACHINES[name]
+        for machine_name, spot in [(m, spot) for m in self.machines for spot in (False, True)]:
+            machine = MACHINES[machine_name]
+            name = (SPOT_PREFIX if spot else "") + machine_name
             if name in self.prices:
                 price: float | None = self.prices[name]
             else:
-                price, _ = price_from_catalog(machine, skus, self.region, self.spot)
+                price, _ = price_from_catalog(machine, skus, self.region, spot)
                 price = None if price is None else round(price * self.price_margin, 6)
+            if spot and price is None:
+                continue
             available, reason = True, None
             if machine.quota_metric and quota is not None:
                 regional = quota.get(machine.quota_metric, 0.0)
+                if spot:  # its own quota once you have requested one; the standard quota until then
+                    regional = quota.get(f"PREEMPTIBLE_{machine.quota_metric}") or regional
                 total = quota.get("GPUS_ALL_REGIONS", float(machine.gpu_count))
                 if regional < machine.gpu_count or total < machine.gpu_count:
                     available = False
@@ -485,6 +474,7 @@ class GcpProvider(Provider):
                     cpu=float(machine.cpu),
                     memory_gb=float(machine.memory_gb),
                     price_per_hour=price,
+                    spot=spot,
                     quota=QUOTA_NAME if self.credit_usd > 0 else None,
                     max_timeout=7 * 24 * 3600,
                     available=available,
@@ -499,9 +489,8 @@ class GcpProvider(Provider):
         return [
             QuotaPolicy(
                 name=QUOTA_NAME,
-                unit="usd",
                 limit=self.credit_usd,
-                period="none",
+                period="once",
                 starts_at=self.credit_as_of,
                 expires_at=self.credit_expires,
             )
@@ -509,49 +498,21 @@ class GcpProvider(Provider):
 
     # Job lifecycle
 
-    async def submit(self, workload: Workload, job_id: str, offer: ComputeOffer) -> JobHandle:
-        storage = self.storage()
-        prefix = f"jobs/{job_id}"
-        files = await asyncio.to_thread(bundle.job_files, workload)
-        await asyncio.to_thread(storage._prepare)
-        await asyncio.gather(*(storage.put(f"{prefix}/{name}", data) for name, data in files.items()))
-        runtime = await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
-        requirements = bundle.requirements(workload, storage.remote_requirements())
-        script = bootstrap.render(
-            python_version=workload.image.python_version,
-            requirements=requirements,
-            runtime_url=runtime.url,
-            runtime_sha256=runtime.sha256,
-            job_url=storage.url_for(prefix),
-            storage_options=storage.remote_options(),
+    def start(self, workload: Workload, job_id: str, offer: ComputeOffer, shipment: Shipment) -> tuple[str, dict[str, Any]]:
+        name = self.api.create_job(
+            {
+                "job_name": "nc-" + job_id.lower().replace("_", "-"),
+                "machine": offer.base_name,
+                "region": self.region,
+                "spot": offer.spot,
+                "boot_disk_gb": self.boot_disk_gb,
+                "service_account": self.service_account,
+                "timeout": workload.resources.timeout,
+                "script": task_script(shipment.script, shipment.python_version, shipment.requirements),
+                "env": {**({ENV_NOTICE_URL: NOTICE_URL} if offer.spot else {}), **shipment.all_env},
+            }
         )
-        job_name = "nc-" + job_id.lower().replace("_", "-")
-        request = {
-            "job_name": job_name,
-            "machine": offer.name,
-            "region": self.region,
-            "spot": self.spot,
-            "boot_disk_gb": self.boot_disk_gb,
-            "service_account": self.service_account,
-            "timeout": workload.resources.timeout,
-            "script": task_script(script, workload.image.python_version, requirements),
-            "env": {"PYTHONUNBUFFERED": "1", **workload.env, **storage.remote_secrets(), **workload.secrets},
-        }
-        try:
-            name = await asyncio.to_thread(self.api.create_job, request)
-        except Exception as exc:
-            await storage.delete_prefix(prefix)
-            raise InfrastructureError(f"Google Cloud Batch rejected the job: {exc}", job_id=job_id) from exc
-        return JobHandle(
-            job_id=job_id,
-            provider=self.name,
-            provider_job_id=name,
-            function=workload.name,
-            data={"prefix": prefix, "machine": offer.name, "timeout": workload.resources.timeout},
-        )
-
-    def _cancel_marker(self, job_id: str) -> Path:
-        return self.root / "cancelled" / job_id
+        return name, {"machine": offer.base_name}
 
     async def status(self, handle: JobHandle) -> JobStatus:
         info = await asyncio.to_thread(self.api.get_job, handle.provider_job_id)
@@ -564,39 +525,23 @@ class GcpProvider(Provider):
             return JobStatus(state=JobState.RUNNING, **common)
         if state == "SUCCEEDED":
             return JobStatus(state=JobState.SUCCEEDED, exit_code=0, **common)
-        if state in ("CANCELLED", "CANCELLATION_IN_PROGRESS") or self._cancel_marker(handle.job_id).exists():
+        if state in ("CANCELLED", "CANCELLATION_IN_PROGRESS") or self._cancelled(handle):
             return JobStatus(state=JobState.CANCELLED, failure=FailureKind.CANCELLED, **common)
         code = codes[-1] if codes else None
         if code == EXIT_TIMEOUT:
             return JobStatus(state=JobState.FAILED, failure=FailureKind.TIMEOUT, exit_code=code, **common)
-        # Preemption (50001), lost VMs (other 5xxxx), or the bootstrap exiting without a result:
+        if handle.data.get("spot") and code in (EXIT_PREEMPTED, EXIT_VM_LOST, EXIT_INTERRUPTED):
+            return JobStatus(state=JobState.FAILED, failure=FailureKind.PREEMPTED, exit_code=code, **common)
+        # Lost VMs (other 5xxxx), or the bootstrap exiting without a result:
         # infrastructure, so the call may fail over. A function error still delivers result.pkl.
         return JobStatus(state=JobState.FAILED, failure=FailureKind.INFRASTRUCTURE, exit_code=code, **common)
-
-    async def fetch_outputs(self, handle: JobHandle, names: list[str]) -> dict[str, bytes]:
-        storage = self.storage()
-        found: dict[str, bytes] = {}
-        for name in names:
-            try:
-                found[name] = await storage.get(f"{handle.data['prefix']}/{name}")
-            except FileNotFoundError:
-                pass
-        return found
 
     async def logs(self, handle: JobHandle) -> str:
         info = await asyncio.to_thread(self.api.get_job, handle.provider_job_id)
         return await asyncio.to_thread(self.api.logs, info["uid"])
 
-    async def cancel(self, handle: JobHandle) -> None:
-        if (await self.status(handle)).state.is_terminal:
-            return
-        marker = self._cancel_marker(handle.job_id)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-        await asyncio.to_thread(self.api.cancel_job, handle.provider_job_id)
+    def stop(self, handle: JobHandle) -> None:
+        self.api.cancel_job(handle.provider_job_id)
 
-    async def cleanup(self, handle: JobHandle) -> None:
-        await self.cancel(handle)
-        await asyncio.to_thread(self.api.delete_job, handle.provider_job_id)
-        await self.storage().delete_prefix(handle.data["prefix"])
-        self._cancel_marker(handle.job_id).unlink(missing_ok=True)
+    def release(self, handle: JobHandle) -> None:
+        self.api.delete_job(handle.provider_job_id)

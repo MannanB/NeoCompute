@@ -22,7 +22,6 @@ AUTO = "auto"
 _registry: dict[str, type[Provider] | str] = {
     "local": "neocompute.providers.local:LocalProvider",
     "ssh": "neocompute.providers.ssh:SshProvider",
-    "kaggle": "neocompute.providers.kaggle:KaggleProvider",
     "modal": "neocompute.providers.modal:ModalProvider",
     "huggingface": "neocompute.providers.huggingface:HuggingFaceProvider",
     "lightning": "neocompute.providers.lightning:LightningProvider",
@@ -30,6 +29,7 @@ _registry: dict[str, type[Provider] | str] = {
     "runpod": "neocompute.providers.runpod:RunPodProvider",
     "vast": "neocompute.providers.vast:VastProvider",
     "gcp": "neocompute.providers.gcp:GcpProvider",
+    "kaggle": "neocompute.providers.kaggle:KaggleProvider",
     "colab": "neocompute.providers.colab:ColabProvider",
 }
 _instances: dict[tuple[str, str, str], Provider] = {}
@@ -64,9 +64,9 @@ def get_provider(name: str | None = None, config: Config | None = None) -> Provi
     config = config or get_config()
     name = name or config.provider
     if name == AUTO:
-        raise ConfigError("'auto' is a scheduling mode, not a provider; use Scheduler.candidates()")
+        raise ConfigError("'auto' is a scheduling mode, not a provider; use Scheduler.plan()")
     options = config.providers.get(name, {})
-    key = (name, str(config.state_dir), json.dumps([options, config.storage, config.storage_options], sort_keys=True, default=str))
+    key = (name, str(config.state_dir), json.dumps([options, config.home, config.storage_options], sort_keys=True, default=str))
     with _lock:
         instance = _instances.get(key)
         if instance is None:
@@ -82,9 +82,12 @@ def provider_availability(name: str, config: Config | None = None) -> str | None
         cls = _resolve(name)
     except ImportError as exc:
         return f"not installed ({exc.name or exc})"
+    except ConfigError as exc:  # an old config may name a provider that no longer exists
+        return str(exc)
     return cls.availability(config.providers.get(name, {}))
 
 
 def auto_provider_names(config: Config | None = None) -> list[str]:
+    """Providers ``"auto"`` picks from: ``auto_providers`` if set, else every one."""
     config = config or get_config()
     return list(config.auto_providers) if config.auto_providers is not None else available_providers()

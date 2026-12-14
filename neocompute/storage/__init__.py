@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from neocompute.storage.artifacts import ArtifactRef, ArtifactStore
 from neocompute.storage.base import Storage
 
-__all__ = ["ArtifactRef", "ArtifactStore", "Storage", "open_storage"]
+__all__ = ["Storage", "open_storage"]
 
 
 def local_path(url: str) -> str:

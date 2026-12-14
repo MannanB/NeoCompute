@@ -16,15 +16,20 @@ rented, the next is tried.
 How a job runs, and why community offers are off by default, is in
 ``neocompute.providers._rented``. Every offer is paid, so ``free_only``
 rejects this provider; set ``free_only=False`` to use it. Job files travel
-through ``Config.storage``, which must be reachable from the internet.
+through your home, which must be reachable from the internet.
+
+**Spot.** Every machine can also be rented *interruptible*: you bid per hour,
+and the instance is stopped, without notice, when someone bids more or rents
+the machine on demand. Spot offers are priced at what neocompute bids (and
+you pay): ``spot_bid`` (1.15) times the machine's ``min_bid``.
 
 **Volume.** Vast.ai volumes are local: a volume lives on one machine and
 can only be mounted by instances on that machine. Set ``volume_gb`` and the
 first job creates one on the machine it rents (billed by that host per
 GB-month while it exists), or set ``volume_id`` to use one you have. From
 then on it is mounted at ``/neocompute-store`` in every instance and becomes
-this provider's own store (source volumes are built once and kept; writable
-volumes and checkpoints live there when there is no home), and **every job
+this provider's own store (source volumes are built once and kept there),
+and **every job
 runs on that machine**: offers are that machine's, and when it is rented out
 or offline there are none. Delete the volume in the Vast.ai console (and
 ``<state_dir>/vast/volume.json``) to go back to the whole market.
@@ -32,8 +37,8 @@ or offline there are none. Delete the volume in the Vast.ai console (and
 Options: ``api_key`` (default ``VAST_API_KEY``, the ``vastai`` CLI's key
 file, or ``ncpt login vast``), ``clouds`` (["secure"]; add "community"),
 ``gpu_counts`` ([1, 2, 4, 8]), ``min_reliability`` (0.95),
-``image`` ("python:{python}-slim"), ``disk_gb`` (40), ``max_concurrency`` (2),
-``volume_gb`` (none: no volume), ``volume_id`` (none).
+``image`` ("python:{python}-slim"), ``disk_gb`` (40), ``spot_bid`` (1.15),
+``max_concurrency`` (2), ``volume_gb`` (none: no volume), ``volume_id`` (none).
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import threading
 import urllib.error
@@ -50,10 +56,10 @@ from pathlib import Path
 from typing import Any
 
 from neocompute._http import ssl_context
-from neocompute.core.resources import ComputeOffer, GPUOffer
+from neocompute.core.resources import SPOT_PREFIX, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import ConfigError, InfrastructureError
-from neocompute.providers._rented import STORE_PATH, RentedGpuProvider, offer_name, parse_offer_name, stock_level
+from neocompute.providers._rented import STORE_PATH, RentedGpuProvider, bid, offer_name, parse_offer_name, stock_level
 from neocompute.providers.base import ProviderStore
 
 log = logging.getLogger("neocompute.vast")
@@ -242,7 +248,14 @@ class VastProvider(RentedGpuProvider):
                 return
         log.warning("Created a Vast.ai volume on machine %s but could not find it in your volumes", machine_id)
 
-    def _query(self, *, secure: bool, **filters: Any) -> dict[str, Any]:
+    def _price(self, machine: dict[str, Any], spot: bool) -> float | None:
+        """USD per hour for the whole machine: its price, or what to bid for it."""
+        value = machine.get("min_bid" if spot else "dph_total")
+        if value is None or (spot and not float(value)):
+            return None
+        return bid(float(value), self.spot_bid) if spot else float(value)
+
+    def _query(self, *, secure: bool, spot: bool = False, **filters: Any) -> dict[str, Any]:
         query: dict[str, Any] = {
             "rentable": {"eq": True},
             "rented": {"eq": False},
@@ -251,8 +264,8 @@ class VastProvider(RentedGpuProvider):
             "reliability": {"gte": self.min_reliability},
             "num_gpus": {"in": list(self.gpu_counts)},
             "disk_space": {"gte": self.disk_gb},
-            "type": "on-demand",
-            "order": [["dph_total", "asc"]],
+            "type": "bid" if spot else "on-demand",
+            "order": [["min_bid" if spot else "dph_total", "asc"]],
             "limit": 1000,
             **filters,
         }
@@ -267,29 +280,34 @@ class VastProvider(RentedGpuProvider):
 
     async def market(self) -> list[ComputeOffer]:
         pin = await asyncio.to_thread(self._pin)
+        on_demand, spot = await asyncio.gather(self._market(pin, spot=False), self._market(pin, spot=True))
+        return [*on_demand, *spot]
+
+    async def _market(self, pin: dict[str, Any], *, spot: bool) -> list[ComputeOffer]:
         secure, everything = await asyncio.gather(
-            asyncio.to_thread(self.api.search, self._query(secure=True, **pin)),
-            asyncio.to_thread(self.api.search, self._query(secure=False, **pin)),
+            asyncio.to_thread(self.api.search, self._query(secure=True, spot=spot, **pin)),
+            asyncio.to_thread(self.api.search, self._query(secure=False, spot=spot, **pin)),
         )
         secure_ids = {m.get("id") for m in secure}
         groups: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
         for machine in [*secure, *(m for m in everything if m.get("id") not in secure_ids)]:
-            if not machine.get("gpu_name") or not machine.get("num_gpus") or machine.get("dph_total") is None:
+            if not machine.get("gpu_name") or not machine.get("num_gpus") or self._price(machine, spot) is None:
                 continue
             cloud = "secure" if machine.get("id") in secure_ids else "community"
             groups.setdefault((cloud, str(machine["gpu_name"]), int(machine["num_gpus"])), []).append(machine)
         offers: list[ComputeOffer] = []
         for (cloud, gpu, count), machines in sorted(groups.items()):
-            cheapest = min(machines, key=lambda m: float(m["dph_total"]))
+            cheapest = min(machines, key=lambda m: self._price(m, spot) or 0)
             blocked = self.cloud_blocked(cloud)
             offers.append(
                 ComputeOffer(
                     provider=self.name,
-                    name=offer_name(cloud, gpu, count),
+                    name=(SPOT_PREFIX if spot else "") + offer_name(cloud, gpu, count),
                     gpu=GPUOffer(type=gpu, count=count, vram_gb=_gb(cheapest.get("gpu_ram"))),
                     cpu=float(cheapest["cpu_cores_effective"]) if cheapest.get("cpu_cores_effective") else None,
                     memory_gb=_gb(cheapest.get("cpu_ram")),
-                    price_per_hour=float(cheapest["dph_total"]),
+                    price_per_hour=self._price(cheapest, spot),
+                    spot=spot,
                     available=blocked is None,
                     unavailable_reason=blocked,
                     cloud=cloud,
@@ -299,7 +317,7 @@ class VastProvider(RentedGpuProvider):
         return offers
 
     def launch(self, workload: Workload, job_id: str, offer: ComputeOffer, image: str, command: list[str]) -> tuple[str, float | None]:
-        cloud, gpu, count = parse_offer_name(offer.name)
+        cloud, gpu, count = parse_offer_name(offer.base_name)
         spec = workload.resources
         volume = self.volume()
         filters: dict[str, Any] = {"gpu_name": {"eq": gpu}, "num_gpus": {"eq": count}, "limit": 10, **self._pin()}
@@ -309,9 +327,9 @@ class VastProvider(RentedGpuProvider):
             filters["cpu_ram"] = {"gte": spec.memory_gb * 1024}
         if spec.gpu and spec.gpu.min_vram:
             filters["gpu_ram"] = {"gte": spec.gpu.min_vram * 1024}
-        machines = self.api.search(self._query(secure=cloud == "secure", **filters))
+        machines = self.api.search(self._query(secure=cloud == "secure", spot=offer.spot, **filters))
         if cloud == "community":  # the search returns secure machines too: rent the cheaper community ones
-            secure_ids = {m.get("id") for m in self.api.search(self._query(secure=True, **filters))}
+            secure_ids = {m.get("id") for m in self.api.search(self._query(secure=True, spot=offer.spot, **filters))}
             machines = [m for m in machines if m.get("id") not in secure_ids]
         body = {
             "image": image,
@@ -322,11 +340,18 @@ class VastProvider(RentedGpuProvider):
             "cancel_unavail": True,
         }
         problems: list[str] = []
-        for machine in sorted(machines, key=lambda m: float(m.get("dph_total") or 0)):
+        for machine in sorted(machines, key=lambda m: self._price(m, offer.spot) or math.inf):
+            price = self._price(machine, offer.spot)
+            if offer.spot and price is None:
+                continue
             volume_info = self._volume_for(machine, volume)
             known = {int(v.get("id", -1)) for v in self.api.volumes()} if volume_info and volume_info["create_new"] else set()
             try:
-                ident = self.api.create_instance(machine["id"], {**body, **({"volume_info": volume_info} if volume_info else {})})
+                ident = self.api.create_instance(machine["id"], {
+                    **body,
+                    **({"price": price} if offer.spot else {}),  # a bid makes it interruptible
+                    **({"volume_info": volume_info} if volume_info else {}),
+                })
             except VastError as exc:
                 if exc.status in (404, 410) or "no_such_ask" in exc.detail or "not available" in exc.detail:
                     problems.append(exc.detail)
@@ -335,11 +360,11 @@ class VastProvider(RentedGpuProvider):
             if volume_info and volume_info["create_new"]:
                 with self._volume_lock:
                     self._record_new_volume(machine.get("machine_id"), known)
-            return str(ident), float(machine["dph_total"]) if machine.get("dph_total") is not None else None
+            return str(ident), price
         why = f" (last: {problems[-1]})" if problems else ""
         if volume and not machines:
             why = f": your volume is on machine {volume['machine_id']}, which has none free right now"
-        raise InfrastructureError(f"No {gpu} x{count} machine in Vast.ai's {cloud} cloud could be rented{why}", job_id=job_id)
+        raise InfrastructureError(f"No {gpu} x{count} machine in Vast.ai's {cloud} cloud could be rented{' on spot' if offer.spot else ''}{why}", job_id=job_id)
 
     def container(self, ident: str) -> tuple[str, str | None]:
         instance = self.api.instance(ident)

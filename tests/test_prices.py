@@ -55,8 +55,8 @@ def provider(name, offers, quotas=(), *, ready=True, in_auto=True, reason=None):
     }
 
 
-def quota(name, unit, remaining, *, hard=False):
-    return {"name": name, "unit": unit, "remaining": remaining, "limit": remaining, "hard": hard}
+def quota(name, remaining):
+    return {"name": name, "remaining": remaining, "limit": remaining}
 
 
 @pytest.fixture
@@ -68,8 +68,7 @@ def catalog():
             provider("local", [offer("local", "local", price=0.0, cpu=8)]),
             provider(
                 "kaggle",
-                [offer("kaggle", "T4x2", gpu="T4", count=2, vram=16, price=0.0, quota="kaggle_gpu")],
-                [quota("kaggle_gpu", "gpu_hours", 5.0)],
+                [offer("kaggle", "T4x2", gpu="T4", count=2, vram=16, price=0.0, max_timeout=5 * 3600, max_timeout_reason="5.0 free GPU hours left this week")],
             ),
             provider(
                 "modal",
@@ -79,7 +78,7 @@ def catalog():
                     offer("modal", "A100-80GB:2", gpu="A100-80GB", count=2, vram=80, price=5.0, quota="modal_credits", cpu=64, memory=336),
                     offer("modal", "cpu", price=0.0, cpu=64, memory=336, cpu_price_per_hour=0.05, memory_price_per_gb_hour=0.01, quota="modal_credits"),
                 ],
-                [quota("modal_credits", "usd", 3.0)],
+                [quota("modal_credits", 3.0)],
             ),
             provider(
                 "hf",
@@ -92,8 +91,8 @@ def catalog():
             ),
             provider(
                 "colab",
-                [offer("colab", "a100", gpu="A100", vram=40, price=1.2, quota="colab_units")],
-                [quota("colab_units", "usd", 0.0, hard=True)],
+                [offer("colab", "a100", gpu="A100", vram=40, price=1.2, quota="colab_units", available=False, unavailable_reason="no compute units")],
+                [quota("colab_units", 0.0)],
             ),
             provider("thunder", [], ready=False, reason="no credentials (run `ncpt login thunder`)"),
         ],
@@ -108,7 +107,7 @@ def test_compare_gpu_model_across_providers(catalog):
     result = admin.compare_prices(catalog, gpu="a100-80gb", hours=2)
     assert result["query"]["gpu"] == "A100"
     rows = rows_by_name(result)
-    # Every A100 variant, from every ready provider; the used-up hard allowance is unavailable.
+    # Every A100 variant, from every ready provider; Colab has no units left.
     assert set(rows) == {("modal", "A100-40GB"), ("modal", "A100-80GB:2"), ("hf", "a100-large")}
     assert [r["offer"] for r in result["rows"]] == ["A100-40GB", "a100-large", "A100-80GB:2"]  # cheapest per hour first
 
@@ -135,7 +134,7 @@ def test_compare_count_unavailable_and_unknown_prices(catalog):
 
     with_all = rows_by_name(admin.compare_prices(catalog, gpu="A100", include_unavailable=True))
     colab = with_all[("colab", "a100")]
-    assert colab["available"] is False and "used up" in colab["unavailable_reason"]
+    assert colab["available"] is False and colab["unavailable_reason"] == "no compute units"
 
     h100 = admin.compare_prices(catalog, gpu="H100")["rows"]
     assert h100[0]["tier"] == "unknown" and h100[0]["hourly_usd"] is None and h100[0]["your_usd"] is None
@@ -147,7 +146,7 @@ def test_compare_count_unavailable_and_unknown_prices(catalog):
 
 def test_compare_free_allowance_in_gpu_hours(catalog):
     kaggle = rows_by_name(admin.compare_prices(catalog, gpu="T4", hours=3))[("kaggle", "T4x2")]
-    assert kaggle["tier"] == "free quota" and kaggle["covered_hours"] == pytest.approx(5.0)
+    assert kaggle["tier"] == "free" and kaggle["covered_hours"] == pytest.approx(5.0)
     assert kaggle["your_usd"] == 0
     # Longer than the allowance: a free offer can't be paid for past it.
     longer = rows_by_name(admin.compare_prices(catalog, gpu="T4", hours=8))[("kaggle", "T4x2")]
@@ -169,7 +168,7 @@ def test_compare_lists_choices_cheapest_model_first(catalog):
     choices = {c["family"]: c for c in admin.compare_prices(catalog)["choices"]}
     assert list(choices)[:3] == ["cpu", "T4", "A100"]
     assert choices["T4"]["min_per_gpu_hour"] == 0.0 and choices["T4"]["counts"] == [1, 2]
-    assert choices["A100"]["min_per_gpu_hour"] == pytest.approx(1.2)  # list price, allowance aside
+    assert choices["A100"]["min_per_gpu_hour"] == pytest.approx(2.0)  # list price, of what is available
     assert choices["A100"]["providers"] == ["colab", "hf", "modal"]
     assert choices["H100"]["min_per_gpu_hour"] is None
 
@@ -187,7 +186,7 @@ def test_offer_catalog_reads_every_ready_provider(monkeypatch):
 
     # Only local and a provider that isn't set up: never reach a real account from tests.
     monkeypatch.setitem(providers._registry, "notsetup", NotSetUp)
-    monkeypatch.setattr(admin, "available_providers", lambda: ["local", "notsetup"])
+    monkeypatch.setattr("neocompute.admin.prices.available_providers", lambda: ["local", "notsetup"])
     catalog = asyncio.run(admin.offer_catalog())
     assert {p["name"]: p["reason"] for p in catalog["providers"]}["notsetup"] == "no credentials"
     by_name = {p["name"]: p for p in catalog["providers"]}

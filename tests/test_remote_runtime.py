@@ -1,6 +1,7 @@
 """The remote path end to end: bundle, bootstrap script, worker remote mode and storage."""
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -17,7 +18,7 @@ from neocompute.core.workload import ImageSpec, Mount, python_function_workload
 from neocompute.runtime import bootstrap, serialization
 from neocompute.runtime.modal_entry import run as modal_run
 from neocompute.runtime.worker import MANIFEST_FILE, RESULT_FILE
-from neocompute.storage import ArtifactStore, Storage
+from neocompute.storage import Storage
 
 
 def where_am_i(path):
@@ -106,14 +107,14 @@ def test_bootstrap_via_storage_with_unwritable_mount(tmp_path):
     async def upload():
         for name, data in bundle.job_files(workload).items():
             await storage.put(f"jobs/j1/{name}", data)
-        return await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
+        await storage.put("blobs/runtime.zip", bundle.runtime_archive())
 
-    runtime = asyncio.run(upload())
+    asyncio.run(upload())
     script = bootstrap.render(
         python_version=f"{sys.version_info.major}.{sys.version_info.minor}",
         requirements=bundle.requirements(workload, storage.remote_requirements()),
-        runtime_url=runtime.url,
-        runtime_sha256=runtime.sha256,
+        runtime_url=storage.url_for("blobs/runtime.zip"),
+        runtime_sha256=hashlib.sha256(bundle.runtime_archive()).hexdigest(),
         job_url=storage.url_for("jobs/j1"),
     )
     proc = run_script(script, tmp_path)

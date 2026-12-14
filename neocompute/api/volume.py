@@ -7,7 +7,7 @@ A volume with a ``source`` is read-only and built where the job runs::
     toks  = nc.Volume("chat-tok", source=tokenize)          # tokenize(dest) runs in the job
     mine  = nc.Volume("labels", source="./labels")          # data on this machine
 
-Each provider with storage of its own keeps the build, so later jobs there
+Each provider with storage of its own caches the build, so later jobs there
 reuse it; on another provider it is built again rather than copied. A
 changed source (new commit, edited files, edited function) is a new build.
 
@@ -15,8 +15,8 @@ A volume without a source is writable::
 
     runs = nc.Volume("runs")
 
-It lives in your home storage (``Config.home``), shared by every provider,
-or without one, separately on each provider that has storage. Writes are
+It lives in your home storage (``Config.home``), shared by every provider
+(without a home, it is in ``~/.neocompute`` and only local jobs see it). Writes are
 saved in the background, when the function ends and on ``commit()``; jobs
 writing the same volume at once all keep their changes, and for the same
 file the later write wins. ``reload()`` takes in other jobs' changes.
@@ -178,7 +178,7 @@ class Volume:
 
 
 def list_volumes() -> list[VolumeInfo]:
-    """Writable volumes in the home storage (or, without one, on this machine)."""
+    """Writable volumes in the home storage."""
     config = get_config()
     log, url = cv.volume_log("_", config)
     base = log.root.rsplit("/", 1)[0]

@@ -1,11 +1,12 @@
 import asyncio
 import os
 import signal
-import sys
 import time
 
 import pytest
 
+import contract
+import neocompute as nc
 from neocompute.core.job import FailureKind, JobState
 from neocompute.core.resources import ResourceSpec
 from neocompute.core.workload import ImageSpec, Workload
@@ -154,3 +155,14 @@ def test_docker_command(provider, tmp_path):
     assert "numpy" in cmd[-1] and cmd[-1].endswith("exec python -m neocompute.runtime.worker")
     assert ["--cpus", "2"] == cmd[cmd.index("--cpus") : cmd.index("--cpus") + 2]
     assert on_timeout == ["docker", "rm", "-f", "neocompute-job-x"]
+
+
+def test_meets_the_contract():
+    # No bucket needed locally: the home is a directory in the state dir.
+    contract.check("local")
+    assert nc.get_config().home is None
+
+
+def test_meets_the_contract_with_a_home(remote_home):
+    contract.check("local")
+    assert (remote_home / "volumes" / contract.VOLUME).is_dir()

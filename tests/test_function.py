@@ -8,7 +8,7 @@ import pytest
 import neocompute as nc
 from neocompute.core.job import FailureKind, JobState
 from neocompute.core.resources import ComputeOffer
-from neocompute.core.scheduler import get_scheduler
+from neocompute.engine.scheduler import get_scheduler
 from neocompute.providers import register_provider
 from neocompute.providers.local import LocalProvider
 

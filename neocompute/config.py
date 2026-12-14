@@ -2,7 +2,7 @@
 
 Values come from defaults, then the config file, then ``NEOCOMPUTE_*``
 environment variables (``PROVIDER``, ``FREE_ONLY``, ``STATE_DIR``,
-``STORAGE``), then ``configure(...)`` calls::
+``HOME``, ``SPOT``), then ``configure(...)`` calls::
 
     neocompute.configure(provider="local", free_only=True)
     neocompute.configure(providers={"local": {"mode": "docker"}})
@@ -15,7 +15,7 @@ The config file is TOML, at ``$NEOCOMPUTE_CONFIG`` or
 
     provider = "auto"
     free_only = true
-    storage = "s3://my-bucket/neocompute"
+    home = "s3://my-bucket/neocompute"
 
     [providers.modal]
     monthly_credits_usd = 30
@@ -29,7 +29,7 @@ from __future__ import annotations
 import os
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -37,8 +37,8 @@ ENV_CONFIG = "NEOCOMPUTE_CONFIG"
 _ENV_KEYS = {
     "provider": "NEOCOMPUTE_PROVIDER",
     "free_only": "NEOCOMPUTE_FREE_ONLY",
+    "spot": "NEOCOMPUTE_SPOT",
     "state_dir": "NEOCOMPUTE_STATE_DIR",
-    "storage": "NEOCOMPUTE_STORAGE",
     "home": "NEOCOMPUTE_HOME",
 }
 
@@ -56,11 +56,19 @@ def load_config_file(path: Path | None = None) -> dict[str, Any]:
 
     with open(path, "rb") as f:
         data = tomllib.load(f)
+    if "storage" in data:  # the old name of ``home``
+        data.setdefault("home", data.pop("storage"))
     return {k: v for k, v in data.items() if not (k in _ENV_KEYS and _ENV_KEYS[k] in os.environ)}
 
 
 def _default_state_dir() -> Path:
     return Path(os.environ.get("NEOCOMPUTE_STATE_DIR", "~/.neocompute")).expanduser()
+
+
+def _env_spot() -> bool | str:
+    if os.environ.get("NEOCOMPUTE_SPOT", "").strip().lower() == "only":
+        return "only"
+    return _env_bool("NEOCOMPUTE_SPOT", False)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -80,8 +88,12 @@ class Config(BaseModel):
     """Providers ``"auto"`` may use, in order of preference. ``None`` means every registered provider that is set up."""
 
     free_only: bool = Field(default_factory=lambda: _env_bool("NEOCOMPUTE_FREE_ONLY", True))
-    """Never spend money: use only free hardware, or free allowances (GPU hours, credits) with room for
+    """Never spend money: use only free hardware, or free credits with room for
     the job's full timeout. Offers with unknown cost are rejected."""
+
+    spot: bool | Literal["only"] = Field(default_factory=_env_spot)
+    """Whether functions that don't say may run on spot machines: cheaper, but taken back at any time.
+    ``True``: use spot when it is cheapest, on-demand otherwise. ``"only"``: never pay for on-demand."""
 
     state_dir: Path = Field(default_factory=_default_state_dir)
     """Directory for the SQLite job store and local provider data."""
@@ -89,39 +101,38 @@ class Config(BaseModel):
     providers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     """Provider-specific options, keyed by provider name."""
 
-    storage: str | None = Field(
-        default_factory=lambda: os.environ.get("NEOCOMPUTE_HOME") or os.environ.get("NEOCOMPUTE_STORAGE")
-    )
-    """Your home storage (``hf://buckets/...``, ``gs://...``, ``s3://...``), also settable as ``home``.
-    It holds writable volumes shared by every provider, checkpoints that survive a change of provider,
-    and job bundles for providers that need somewhere to fetch them from."""
+    home: str | None = Field(default_factory=lambda: os.environ.get("NEOCOMPUTE_HOME") or os.environ.get("NEOCOMPUTE_STORAGE"))
+    """Your home: the one bucket (``s3://...``, ``gs://...``, ``hf://buckets/...``) every provider shares.
+    It holds writable volumes, checkpoints that survive a change of provider, and job files."""
 
     storage_options: dict[str, Any] = Field(default_factory=dict)
-    """fsspec options for ``storage``, e.g. ``{"endpoint_url": ...}`` for S3-compatible services."""
+    """fsspec options for ``home``, e.g. ``{"endpoint_url": ...}`` for S3-compatible services."""
 
     poll_interval: float = Field(default=1.0, gt=0)
     """Longest delay, in seconds, between job status polls."""
 
     max_attempts: int = Field(default=3, ge=1)
-    """Attempts per call. After an infrastructure failure (crash, lost machine, preemption) the call
-    is resubmitted to the next best offer that has not failed it yet; 1 turns failover off."""
+    """Attempts per call. After an infrastructure failure (crash, lost machine) the call is
+    resubmitted to the next best offer that has not failed it yet; 1 turns failover off.
+    Spot machines being taken back don't count: see ``max_preemptions``."""
+
+    max_preemptions: int = Field(default=10, ge=0)
+    """How often one call may lose its spot machine and go back to spot. After that it finishes on
+    on-demand machines (``spot=True``) or fails (``spot="only"``)."""
+
+    spot_wait: float = Field(default=1800.0, ge=0)
+    """After losing a spot machine, how many seconds to keep looking when nothing can take the call."""
 
     keep_checkpoints: bool = False
     """Keep a call's checkpoints after it succeeds (they are always kept after a failure)."""
 
     @model_validator(mode="before")
     @classmethod
-    def _home_alias(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "home" in data:
-            data = dict(data)
-            home = data.pop("home")
-            if home is not None or "storage" not in data:
-                data["storage"] = home
+    def _old_names(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "storage" in data:  # the first release called the home ``storage``
+            data = {**data, "home": data["storage"]}
+            del data["storage"]
         return data
-
-    @property
-    def home(self) -> str | None:
-        return self.storage
 
     @field_validator("state_dir")
     @classmethod

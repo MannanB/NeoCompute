@@ -1,7 +1,6 @@
-"""Quota tracking: free GPU hours, monthly credits and similar allowances.
+"""Free credits: how much is left, so that jobs use them before anything that costs money.
 
-A provider declares ``QuotaPolicy``s, for example Kaggle's weekly GPU hours
-or Modal's monthly credit. Usage in the current window comes from:
+A provider declares ``QuotaPolicy``s, for example Modal's monthly credit. Usage in the current window comes from:
 
 * the provider, when it reports usage (``Provider.live_usage``, e.g.
   Modal's billing summary), plus what neocompute jobs consumed during the
@@ -15,14 +14,11 @@ between them. Everything rounds toward using less quota than allowed.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from neocompute.core.resources import ComputeOffer, ResourceSpec
 
 if TYPE_CHECKING:
     from neocompute.core.state import StateStore
@@ -30,74 +26,50 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("neocompute.quota")
 
-Period = Literal["monthly", "weekly", "rolling_7d", "daily", "none"]
-
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
 class QuotaPolicy(BaseModel):
+    """A free credit, in USD."""
+
     model_config = ConfigDict(frozen=True)
 
     name: str
-    """Quota name; offers refer to it through ``ComputeOffer.quota``."""
-    unit: Literal["gpu_hours", "usd"]
+    """Offers refer to it through ``ComputeOffer.quota``."""
     limit: float = Field(ge=0)
-    period: Period
-    reset_weekday: int = Field(default=0, ge=0, le=6)
-    """For ``weekly``: day the quota resets at 00:00 UTC (0 = Monday)."""
+    period: Literal["monthly", "once"] = "monthly"
+    """``monthly``: refills on the 1st (UTC). ``once``: a balance that is never refilled, like trial credit."""
+    starts_at: datetime | None = None
+    """For ``once``: count usage from this moment (when the balance was read)."""
+    expires_at: datetime | None = None
+    """The credit ends here. After it, nothing is left; jobs that could still run then are not covered."""
     reporting_lag_seconds: int = 0
     """How far behind the provider's own usage figures may be."""
-    starts_at: datetime | None = None
-    """For ``none``: count usage from this moment (e.g. when a credit balance was read)."""
-    expires_at: datetime | None = None
-    """The allowance ends here (e.g. trial credit). After it, nothing is left; jobs that could
-    still run then are not covered."""
-    hard: bool = False
-    """The allowance is the only way to pay: a job it cannot cover is rejected even with
-    ``free_only`` off, instead of counting as paid (e.g. Colab compute units)."""
 
     def window_start(self, now: datetime | None = None) -> datetime | None:
-        now = now or _utcnow()
-        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        if self.period == "monthly":
-            return midnight.replace(day=1)
-        if self.period == "weekly":
-            return midnight - timedelta(days=(now.weekday() - self.reset_weekday) % 7)
-        if self.period == "rolling_7d":
-            return now - timedelta(days=7)
-        if self.period == "daily":
-            return midnight
-        return self.starts_at
+        if self.period == "once":
+            return self.starts_at
+        return (now or _utcnow()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     def resets_at(self, now: datetime | None = None) -> datetime | None:
-        now = now or _utcnow()
-        start = self.window_start(now)
-        if start is None:
+        if self.period == "once":
             return None
-        if self.period == "monthly":
-            return (start + timedelta(days=32)).replace(day=1)
-        if self.period == "weekly":
-            return start + timedelta(days=7)
-        if self.period == "daily":
-            return start + timedelta(days=1)
-        return None  # rolling: usage ages out gradually; none: never resets
-
-    def rate(self, offer: ComputeOffer, spec: ResourceSpec) -> float:
-        """Quota units used per hour of running ``spec`` on ``offer``."""
-        if self.unit == "gpu_hours":
-            return 1.0 if offer.gpu is not None else 0.0
-        return offer.hourly_cost(spec) or 0.0
+        start = self.window_start(now)
+        assert start is not None
+        return (start + timedelta(days=32)).replace(day=1)
 
 
 class QuotaStatus(BaseModel):
+    """How much of a credit is left, in USD."""
+
     provider: str
     name: str
-    unit: str
     limit: float
     used: float
     reserved: float
+    """Held for running jobs, as if each ran until its timeout."""
     resets_at: datetime | None
     source: Literal["provider", "local"]
     expires_at: datetime | None = None
@@ -144,7 +116,6 @@ class QuotaTracker:
         return QuotaStatus(
             provider=provider,
             name=policy.name,
-            unit=policy.unit,
             limit=policy.limit,
             used=used,
             reserved=reserved,
@@ -152,9 +123,3 @@ class QuotaTracker:
             source=source,
             expires_at=policy.expires_at,
         )
-
-
-async def quota_report(providers: list[Provider], store: StateStore) -> list[QuotaStatus]:
-    tracker = QuotaTracker(store)
-    results = await asyncio.gather(*(tracker.status(p) for p in providers))
-    return [status for group in results for status in group]

@@ -15,7 +15,7 @@ __version__ = "0.1.0"
 _EXPORTS: dict[str, str] = {
     "App": "neocompute.api.app",
     "Function": "neocompute.api.function",
-    "FunctionCall": "neocompute.api.function",
+    "FunctionCall": "neocompute.engine.call",
     "Image": "neocompute.api.image",
     "Volume": "neocompute.api.volume",
     "VolumeInfo": "neocompute.api.volume",
@@ -39,14 +39,13 @@ _EXPORTS: dict[str, str] = {
     "LoginResult": "neocompute.credentials",
     "QuotaStatus": "neocompute.core.quota",
     "QuotaPolicy": "neocompute.core.quota",
-    "ArtifactRef": "neocompute.storage",
-    "ArtifactStore": "neocompute.storage",
     "open_storage": "neocompute.storage",
     "ComputeError": "neocompute.errors",
     "ConfigError": "neocompute.errors",
     "UnsupportedCapabilityError": "neocompute.errors",
     "NoEligibleOfferError": "neocompute.errors",
     "InfrastructureError": "neocompute.errors",
+    "PreemptedError": "neocompute.errors",
     "FunctionTimeoutError": "neocompute.errors",
     "JobCancelledError": "neocompute.errors",
     "JobNotFoundError": "neocompute.errors",
@@ -77,7 +76,8 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:
     from neocompute.api.app import App
-    from neocompute.api.function import Function, FunctionCall
+    from neocompute.api.function import Function
+    from neocompute.engine.call import FunctionCall
     from neocompute.api.image import Image
     from neocompute.api.quotas import plan, quotas
     from neocompute import checkpoint
@@ -95,9 +95,10 @@ if TYPE_CHECKING:
         JobCancelledError,
         JobNotFoundError,
         NoEligibleOfferError,
+        PreemptedError,
         RemoteError,
         UnsupportedCapabilityError,
     )
     from neocompute.credentials import LoginResult, login
     from neocompute.runtime.paths import resolve_path
-    from neocompute.storage import ArtifactRef, ArtifactStore, open_storage
+    from neocompute.storage import open_storage

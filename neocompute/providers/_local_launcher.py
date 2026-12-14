@@ -31,6 +31,8 @@ def _parse(argv: list[str]) -> tuple[str, float | None, list[str] | None, list[s
 def main() -> None:
     exit_file, timeout, on_timeout, cmd = _parse(sys.argv[1:])
     child = subprocess.Popen(cmd)
+    if os.name != "nt":  # asked to stop: pass it on, and record how the job ended
+        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
     timed_out = False
     try:
         code = child.wait(timeout=timeout)

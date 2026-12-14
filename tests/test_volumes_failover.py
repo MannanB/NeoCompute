@@ -12,13 +12,11 @@ import pytest
 
 import neocompute as nc
 from neocompute.core import volumes as cv
-from neocompute.core.job import FailureKind
 from neocompute.core.resources import ComputeOffer, ResourceSpec
-from neocompute.core.scheduler import get_scheduler
+from neocompute.engine.scheduler import get_scheduler
 from neocompute.providers import register_provider
 from neocompute.providers.local import LocalProvider
 from neocompute.runtime import volumes as rv
-from neocompute.storage.local import LocalStorage
 
 app = nc.App("volumes")
 
@@ -50,12 +48,8 @@ def remote_like(name: str, *, crash_first: bool = False, with_store: Path | None
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
-    """A home storage that "remote" providers can reach (they run on this machine)."""
-    monkeypatch.setattr(LocalStorage, "remote_accessible", True)
-    path = tmp_path / "home"
-    nc.configure(home=str(path))
-    return path
+def home(remote_home):
+    return remote_home
 
 
 def counter(path: Path) -> int:
@@ -169,15 +163,27 @@ def test_reload_sees_other_writers(tmp_path):
     assert call.get(timeout=30) == "hello"
 
 
-def test_writable_volume_needs_a_home_or_a_store():
+def test_remote_provider_needs_a_home():
     nc.configure(provider="auto", auto_providers=[remote_like("faraway")])
 
-    @app.function(volumes={"/data": nc.Volume("v")})
+    @app.function()
     def f():
         return 1
 
-    with pytest.raises(nc.UnsupportedCapabilityError, match="cannot keep writable volume 'v'.*no home storage"):
+    with pytest.raises(nc.NoEligibleOfferError, match="faraway: needs a home"):
         f.remote()
+
+
+def test_writable_volume_ignores_provider_store(home, tmp_path):
+    nc.configure(provider="auto", auto_providers=[remote_like("stored", with_store=tmp_path / "store")])
+
+    @app.function(volumes={"/data": nc.Volume("v")})
+    def f():
+        nc.resolve_path("/data/x").write_text("x")
+        return 1
+
+    assert f.remote() == 1
+    assert (home / "volumes" / "v").is_dir() and not (tmp_path / "store" / "volumes").exists()
 
 
 def test_writable_volume_in_home_is_shared_by_providers(home):
@@ -235,7 +241,7 @@ def test_function_source_is_built_once_per_provider(tmp_path):
         vol.upload(tmp_path)
 
 
-def test_provider_without_store_rebuilds_every_job(tmp_path):
+def test_provider_without_store_rebuilds_every_job(tmp_path, home):
     builds = tmp_path / "builds"
 
     def make(dest):
@@ -269,25 +275,21 @@ def test_local_data_follows_its_contents(tmp_path):
     assert len([p for p in store.iterdir() if not p.name.startswith(".")]) == 2
 
 
-def test_local_data_inline_or_through_home(tmp_path, monkeypatch):
+def test_local_data_travels_through_home(home, tmp_path):
     data = tmp_path / "small"
     data.mkdir()
-    (data / "f").write_text("inline")
+    (data / "f").write_text("v1")
     nc.configure(provider="auto", auto_providers=[remote_like("nostore")])
 
     @app.function(volumes={"/d": nc.Volume("small", source=data)})
     def read():
         return nc.resolve_path("/d/f").read_text()
 
-    assert read.remote() == "inline"  # no store, no home: sent in the bundle
-    monkeypatch.setattr(cv, "INLINE_LIMIT", 10)
-    (data / "f").write_text("too big to send inline")
-    with pytest.raises(nc.UnsupportedCapabilityError, match="set Config.home"):
-        read.remote()
-    monkeypatch.setattr(LocalStorage, "remote_accessible", True)
-    nc.configure(home=str(tmp_path / "home"))
-    assert read.remote() == "too big to send inline"  # shipped through the home
-    assert list((tmp_path / "home" / "sources").iterdir())
+    assert read.remote() == "v1"  # no store of its own
+    assert read.remote() == "v1"
+    assert len(list((home / "sources").iterdir())) == 1  # uploaded once
+    (data / "f").write_text("v2")
+    assert read.remote() == "v2"
 
 
 def test_build_function_errors_are_application_errors():
@@ -304,7 +306,7 @@ def test_build_function_errors_are_application_errors():
     assert len(get_scheduler().store.call_jobs(call.call_id)) == 1  # not retried elsewhere
 
 
-def test_providers_that_keep_the_volume_come_first(tmp_path):
+def test_providers_that_keep_the_volume_come_first(tmp_path, home):
     first = remote_like("first", with_store=tmp_path / "s1")
     second = remote_like("second", with_store=tmp_path / "s2")
     nc.configure(provider="auto", auto_providers=[first, second])
@@ -383,18 +385,6 @@ def resumable(total):
     }
 
 
-def test_failover_resumes_from_checkpoint_on_next_provider():
-    nc.configure(provider="auto", auto_providers=[remote_like("flaky", crash_first=True), "local"])
-    # "flaky" has no home and no store, so no checkpoints; it still runs and crashes.
-    call = resumable.spawn(5)
-    result = call.get(timeout=60)
-    assert result == {"done": 5, "resumed_from": 0, "attempt": 2, "names": ["latest"]}
-    attempts = get_scheduler().store.call_jobs(call.call_id)
-    assert [(r.provider, r.attempt) for r in attempts] == [("flaky", 1), ("local", 2)]
-    assert attempts[0].failure is FailureKind.INFRASTRUCTURE
-    assert call.attempt == 2 and call.job_id == attempts[1].job_id
-
-
 def test_failover_keeps_checkpoints_across_attempts(home):
     nc.configure(provider="auto", auto_providers=[remote_like("flaky", crash_first=True), "local"], keep_checkpoints=True)
     call = resumable.spawn(5)
@@ -414,10 +404,10 @@ def test_checkpoints_deleted_after_success():
 
     call = saves.spawn()
     assert call.get(timeout=30) == 1
-    assert not (cv.local_store_dir(nc.get_config()) / "checkpoints" / call.call_id).exists()
+    assert not (Path(nc.get_config().state_dir) / "storage" / "checkpoints" / call.call_id).exists()
 
 
-def test_no_failover_when_disabled_or_for_application_errors():
+def test_no_failover_when_disabled_or_for_application_errors(home):
     nc.configure(provider="auto", auto_providers=[remote_like("flaky", crash_first=True), "local"], max_attempts=1)
     with pytest.raises(nc.InfrastructureError):
         resumable.remote(5)
@@ -434,7 +424,7 @@ def test_no_failover_when_disabled_or_for_application_errors():
     assert len(get_scheduler().store.call_jobs(call.call_id)) == 1
 
 
-def test_failover_gives_up_when_no_other_offer():
+def test_failover_gives_up_when_no_other_offer(home):
     nc.configure(provider="auto", auto_providers=[remote_like("flaky", crash_first=True)])
     with pytest.raises(nc.InfrastructureError) as info:
         resumable.remote(5)
@@ -442,7 +432,7 @@ def test_failover_gives_up_when_no_other_offer():
         assert "No failover after attempt 1" in "".join(info.value.__notes__)
 
 
-def test_reattach_by_call_id_continues_failover():
+def test_reattach_by_call_id_continues_failover(home):
     nc.configure(provider="auto", auto_providers=[remote_like("flaky", crash_first=True), "local"])
     call = resumable.spawn(3)
     again = nc.FunctionCall.from_id(call.call_id)

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+import contract
 import neocompute as nc
 from neocompute.core.job import FailureKind, JobHandle, JobState
 from neocompute.errors import ConfigError, InfrastructureError
@@ -33,7 +34,7 @@ from neocompute.providers.colab import (
     parse_usage,
     run_script,
 )
-from neocompute.storage import Storage
+from neocompute.storage.local import LocalStorage
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Colab runtime runs POSIX shell scripts")
 
@@ -65,13 +66,6 @@ def on_h100():
 def _exe(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
-
-
-class SecretStorage(Storage):
-    """File storage that, like S3, needs a credential on the remote side."""
-
-    def remote_secrets(self) -> dict[str, str]:
-        return {"NC_STORAGE_TOKEN": SECRET}
 
 
 class FakeColab:
@@ -138,9 +132,9 @@ class FakeColab:
 
 
 @pytest.fixture
-def colab(tmp_path):
+def colab(tmp_path, remote_home, monkeypatch):
     fake = FakeColab(tmp_path)
-    storage = SecretStorage((tmp_path / "bucket").as_uri(), auto_mkdir=True)
+    monkeypatch.setattr(LocalStorage, "remote_secrets", lambda self: {"NC_STORAGE_TOKEN": SECRET})  # a home that, like S3, needs a key
     content = tmp_path / "content"
 
     class FakeColabProvider(ColabProvider):
@@ -152,7 +146,7 @@ def colab(tmp_path):
 
         @classmethod
         def from_config(cls, options, config):
-            return cls(config.state_dir / "colab", storage=storage, cli=fake, workdir=str(content), **options)
+            return super().from_config({"cli": fake, "workdir": str(content), **options}, config)
 
     register_provider("colab-fake", FakeColabProvider)
     yield fake
@@ -174,7 +168,7 @@ def test_balance_must_cover_the_full_timeout_even_when_paying_is_allowed(colab):
     colab.balance = 1.0
     nc.configure(free_only=False)
     plan = nc.plan(provider="colab-fake", gpu=1, timeout=3600)  # a T4 hour needs 1.5 units
-    assert "colab-fake/t4: colab_compute_units: job may need 0.15 USD of credit but 0.10 left" in plan.explain()
+    assert "colab-fake/t4: timeout 3600s > limit 2400s (1 compute units left)" in plan.explain()
     assert all(c.offer.name != "t4" for c in plan.candidates)
     plan = nc.plan(provider="colab-fake", gpu=1, timeout=1800)
     assert plan.candidates[0].offer.name == "t4" and plan.candidates[0].quota.name == "colab_compute_units"
@@ -245,7 +239,7 @@ def test_timeout_exit_codes(colab):
     provider = get_provider("colab-fake")
     colab.sessions["nc-t"] = {"gpu": None, "pids": []}
     handle = JobHandle(job_id="job-t", provider="colab-fake", provider_job_id="nc-t", data={"prefix": "jobs/job-t", "runtime": "cpu"})
-    status = asyncio.run(provider._finish(handle, {"started_at": time.time() - 5}, 124, None))
+    status = asyncio.run(provider.finish(handle, {"started_at": time.time() - 5}, 124, None))
     assert status.failure is FailureKind.TIMEOUT and colab.stopped == ["nc-t"]
     assert asyncio.run(provider.status(handle)).failure is FailureKind.TIMEOUT  # remembered
 
@@ -324,21 +318,6 @@ esac
     assert calls[3] == f"--config {config} --auth=adc exec -s s1 --timeout 60"
 
 
-def test_volumes_on_a_provider_without_storage(colab, tmp_path):
-    nc.configure(provider="colab-fake")
-
-    def make(dest):
-        (dest / "rows.txt").write_text("a\nb")
-
-    @app.function(timeout=1800, volumes={"/data": nc.Volume("rows", source=make)})
-    def count():
-        return len(nc.resolve_path("/data/rows.txt").read_text().split())
-
-    assert count.remote() == 2  # built inside the job, from the bundle
-
-    @app.function(timeout=1800, volumes={"/runs": nc.Volume("runs")})
-    def write():
-        return 1
-
-    with pytest.raises(nc.UnsupportedCapabilityError, match="cannot keep writable volume"):
-        write.remote()
+def test_colab_meets_the_contract(colab):
+    contract.check("colab-fake")
+    assert not colab.sessions  # every runtime was stopped

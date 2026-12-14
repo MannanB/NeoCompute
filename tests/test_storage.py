@@ -1,10 +1,9 @@
 import asyncio
-import hashlib
 
 import pytest
 
 from neocompute.errors import ConfigError
-from neocompute.storage import ArtifactStore, Storage, open_storage
+from neocompute.storage import Storage, open_storage
 from neocompute.storage.huggingface import HuggingFaceStorage
 from neocompute.storage.local import LocalStorage
 from neocompute.storage.s3 import S3Storage
@@ -35,21 +34,6 @@ def test_put_get_list_delete(storage):
         await storage.delete_prefix("jobs/missing")  # no error
         with pytest.raises(FileNotFoundError):
             await storage.get("nope")
-
-    run(scenario())
-
-
-def test_artifacts_are_content_addressed(storage):
-    async def scenario():
-        store = ArtifactStore(storage)
-        a = await store.put(b"hello", suffix=".bin")
-        b = await store.put(b"hello", suffix=".bin")
-        assert a == b and a.sha256 == hashlib.sha256(b"hello").hexdigest() and a.size == 5
-        assert a.url == storage.url_for(a.key)
-        assert await store.get(a) == b"hello"
-        await storage.put(a.key, b"tampered")
-        with pytest.raises(ValueError, match="corrupt"):
-            await store.get(a)
 
     run(scenario())
 

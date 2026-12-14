@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 DEFAULT_TIMEOUT = 3600
+SPOT_PREFIX = "spot/"
+"""Starts the name of every spot offer: ``spot/t4`` is the spot version of ``t4``."""
 
 
 class GPU(BaseModel):
@@ -45,7 +47,10 @@ class ResourceSpec(BaseModel):
     cpu: float | None = Field(default=None, gt=0)
     memory_gb: float | None = Field(default=None, gt=0)
     timeout: int = Field(default=DEFAULT_TIMEOUT, gt=0)
-    """Seconds of wall-clock time before the job is stopped."""
+    """Seconds of wall-clock time before the job is stopped. Each attempt gets all of it."""
+    spot: bool | Literal["only"] | None = None
+    """Whether spot machines may run it: ``True`` (when cheapest), ``"only"`` (never pay for on-demand),
+    ``False`` (never), or ``None`` for ``Config.spot``."""
 
 
 class GPUOffer(BaseModel):
@@ -119,17 +124,27 @@ class ComputeOffer(BaseModel):
     memory_price_per_gb_hour: float = 0.0
     """Extra USD per requested GB of memory per hour."""
     quota: str | None = None
-    """Name of the provider quota this offer draws on (see ``QuotaPolicy``), if any."""
+    """Name of the provider's free credit this offer draws on (see ``QuotaPolicy``), if any."""
     max_timeout: int | None = None
     """Longest job the offer allows, in seconds; ``None`` means no limit."""
+    max_timeout_reason: str | None = None
+    """Set when ``max_timeout`` is what is left of an allowance that can't be overdrawn:
+    "2.5 free GPU hours left this week"."""
     available: bool = True
     unavailable_reason: str | None = None
     """Why ``available`` is false, e.g. no GPU quota in the region."""
     cloud: str | None = None
     """Which of the provider's clouds runs it, where a provider has several: ``"secure"`` (the provider's
     own or certified datacenters) or ``"community"`` (machines run by individual hosts)."""
+    spot: bool = False
+    """A spare machine the provider can take back at any time, at a lower price."""
     stock: str | None = None
     """How much of this hardware is free right now, where the provider says: ``"high"``, ``"medium"`` or ``"low"``."""
+
+    @property
+    def base_name(self) -> str:
+        """The name without ``spot/``: the same hardware on demand."""
+        return self.name.removeprefix(SPOT_PREFIX) if self.spot else self.name
 
     @property
     def is_free(self) -> bool:
@@ -178,7 +193,8 @@ class ComputeOffer(BaseModel):
         if spec.memory_gb is not None and (self.memory_gb is None or self.memory_gb < spec.memory_gb):
             reasons.append(f"memory {self.memory_gb} GB < {spec.memory_gb:g} GB")
         if self.max_timeout is not None and spec.timeout > self.max_timeout:
-            reasons.append(f"timeout {spec.timeout}s > limit {self.max_timeout}s")
+            why = f" ({self.max_timeout_reason})" if self.max_timeout_reason else ""
+            reasons.append(f"timeout {spec.timeout}s > limit {self.max_timeout}s{why}")
         return reasons
 
     def satisfies(self, spec: ResourceSpec) -> bool:
@@ -186,19 +202,22 @@ class ComputeOffer(BaseModel):
 
 
 class Capabilities(BaseModel):
-    """What a provider supports. Anything ``False`` is explicitly unsupported."""
+    """What a provider supports. The first group is the provider contract (``neocompute.providers.base``),
+    so it defaults to ``True``: a provider states only what it can't do."""
 
     model_config = ConfigDict(frozen=True)
 
-    gpu: bool = False
-    custom_images: bool = False
+    custom_images: bool = True
     """Can install pip packages and choose the Python version."""
-    code_mounts: bool = False
-    volumes: bool = False
-    secrets: bool = False
-    cancellation: bool = False
-    logs: bool = False
-    quota_discovery: bool = False
+    code_mounts: bool = True
+    volumes: bool = True
+    secrets: bool = True
+    cancellation: bool = True
+    logs: bool = True
+
+    gpu: bool = False
+    spot: bool = False
+    """Has spot offers."""
     max_timeout: int | None = None
     max_concurrency: int | None = None
     notes: tuple[str, ...] = ()

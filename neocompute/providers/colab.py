@@ -10,13 +10,13 @@ runtime:
 * the balance comes from Colab itself (``colab usage``) and is read again
   right before each job starts;
 * a job starts only if the balance covers its full timeout at the
-  runtime's rate (``QuotaPolicy.hard``: with or without ``free_only``), so
-  the account cannot drop to the free tier mid-job because of neocompute;
+  runtime's rate, with or without ``free_only``, so the account cannot drop
+  to the free tier mid-job because of neocompute;
 * with no units, or a balance that cannot be read, every offer is
   unavailable.
 
 Compute units are prepaid (about $0.10 each), so offers are priced in USD and
-drawn from a ``colab_compute_units`` allowance. Colab does not publish how
+drawn from a ``colab_compute_units`` credit. Colab does not publish how
 many units an hour each runtime uses. The defaults in ``RUNTIMES`` are
 measured figures rounded up; once a job runs alone, the rate Colab reports is
 recorded and used whenever it is higher than the configured one.
@@ -31,6 +31,8 @@ inside executed code (the CLI writes executed code to its history).
 A runtime bills while it exists. If no client polls after the job ends, it
 keeps billing until ``ncpt cleanup`` (or ``colab stop``) stops it or
 Colab reclaims it.
+
+Job files, volumes and checkpoints travel through your home.
 
 Requires the Colab CLI (``uv tool install google-colab-cli``, Python 3.12+,
 Linux or macOS), signed in to the account. Options: ``binary`` ("colab"),
@@ -48,24 +50,20 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from neocompute.core import bundle
-from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
+from neocompute.core.job import JobHandle, JobState, JobStatus
 from neocompute.core.quota import QuotaPolicy
 from neocompute.core.resources import Capabilities, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import ConfigError, InfrastructureError
-from neocompute.providers.base import Provider
+from neocompute.providers._remote import EXIT_TIMEOUT, MachineProvider, Shipment
 from neocompute.runtime import bootstrap
-from neocompute.storage import ArtifactStore, Storage, open_storage
-
-if TYPE_CHECKING:
-    from neocompute.config import Config
+from neocompute.storage import Storage
 
 QUOTA_NAME = "colab_compute_units"
 MARKER = "NEOCOMPUTE-COLAB:"
@@ -277,8 +275,9 @@ class ColabCli:
             raise InfrastructureError(f"colab stop failed: {out.strip()[-500:]}")
 
 
-class ColabProvider(Provider):
+class ColabProvider(MachineProvider):
     name = "colab"
+    label = "Colab"
 
     def __init__(
         self,
@@ -300,22 +299,14 @@ class ColabProvider(Provider):
         self.rates = {k: float(v) for k, v in (units_per_hour or {}).items()}
         if any(v <= 0 for v in self.rates.values()) or usd_per_unit <= 0:
             raise ConfigError("colab: units_per_hour and usd_per_unit must be positive; runtimes are never free")
-        self.root = Path(root).expanduser().absolute()
+        super().__init__(root, storage, max_concurrency)
         self.runtimes = tuple(runtimes)
         self.usd_per_unit = float(usd_per_unit)
-        self.max_concurrency = max_concurrency
         self.workdir = workdir.rstrip("/")
-        self._storage = storage
         self.cli = cli or ColabCli(binary, self.root / "cli" / "sessions.json", auth)
         self._balance: tuple[float, float] | None = None  # (monotonic time read, units)
         self._balance_error: str | None = None
         self._balance_at: float | None = None  # wall time of the last reading
-
-    @classmethod
-    def from_config(cls, options: dict[str, Any], config: Config) -> ColabProvider:
-        root = options.pop("root", config.state_dir / "colab")
-        storage = open_storage(config.storage, **config.storage_options) if config.storage else None
-        return cls(root, storage=storage, **options)
 
     @classmethod
     def availability(cls, options: dict[str, Any]) -> str | None:
@@ -323,28 +314,11 @@ class ColabProvider(Provider):
             return "Colab CLI not found (uv tool install google-colab-cli)"
         return None
 
-    def storage(self) -> Storage:
-        storage = self._storage
-        reason = None if storage is None else storage.reachable_from(self.name)
-        if storage is None or not storage.remote_accessible or reason is not None:
-            raise ConfigError(
-                "The colab provider moves job files through storage: set Config.storage to an "
-                "s3:// or hf://buckets/... URL" + (f" ({reason})" if reason else "")
-            )
-        return storage
-
     # Discovery
 
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,
-            custom_images=True,
-            code_mounts=True,
-            volumes=True,
-            secrets=True,
-            cancellation=True,
-            logs=True,
-            quota_discovery=True,
             max_timeout=MAX_TIMEOUT,
             max_concurrency=self.max_concurrency,
             notes=(
@@ -389,12 +363,12 @@ class ColabProvider(Provider):
         return self._balance[1]
 
     async def offers(self) -> list[ComputeOffer]:
-        self.storage()
         units = await self.balance()
         denied = self._read_json(self._denied_file())
         offers = []
         for name in self.runtimes:
-            runtime = RUNTIMES[name]
+            runtime, rate = RUNTIMES[name], self.units_per_hour(name)
+            longest = min(MAX_TIMEOUT, int((units or 0) / rate * 3600))  # what the balance covers: units can't be overdrawn
             reason = None
             if units is None:
                 reason = f"could not read the compute unit balance ({self._balance_error})"
@@ -409,9 +383,10 @@ class ColabProvider(Provider):
                     gpu=GPUOffer(type=runtime.gpu, count=1, vram_gb=runtime.vram_gb) if runtime.gpu else None,
                     cpu=runtime.cpu,
                     memory_gb=runtime.memory_gb,
-                    price_per_hour=round(self.units_per_hour(name) * self.usd_per_unit, 6),
+                    price_per_hour=round(rate * self.usd_per_unit, 6),
                     quota=QUOTA_NAME,
-                    max_timeout=MAX_TIMEOUT,
+                    max_timeout=longest if reason is None else MAX_TIMEOUT,
+                    max_timeout_reason=f"{units:g} compute units left" if reason is None and longest < MAX_TIMEOUT else None,
                     available=reason is None,
                     unavailable_reason=reason,
                 )
@@ -424,26 +399,13 @@ class ColabProvider(Provider):
         return [
             QuotaPolicy(
                 name=QUOTA_NAME,
-                unit="usd",
                 limit=max(0.0, units) * self.usd_per_unit,
-                period="none",
+                period="once",
                 starts_at=starts,
-                hard=True,
             )
         ]
 
     # Job lifecycle
-
-    def _state_file(self, job_id: str) -> Path:
-        return self.root / "jobs" / f"{job_id}.json"
-
-    def _read_state(self, job_id: str) -> dict[str, Any]:
-        return self._read_json(self._state_file(job_id))
-
-    def _write_state(self, job_id: str, **fields: Any) -> dict[str, Any]:
-        state = {**self._read_state(job_id), **fields}
-        self._write_json(self._state_file(job_id), state)
-        return state
 
     def _job_dir(self, job_id: str) -> str:
         return f"{self.workdir}/{job_id}"
@@ -459,10 +421,8 @@ class ColabProvider(Provider):
         return total
 
     async def submit(self, workload: Workload, job_id: str, offer: ComputeOffer) -> JobHandle:
-        storage = self.storage()
         timeout = workload.resources.timeout
-        rate = self.units_per_hour(offer.name)
-        need = rate * timeout / 3600
+        need = self.units_per_hour(offer.name) * timeout / 3600
         units = await self.balance(fresh=True)
         committed = self._committed_units(job_id)
         if units is None or units - committed < need:
@@ -471,57 +431,32 @@ class ColabProvider(Provider):
                 f"running jobs) do not cover this job: up to {need:.2f} units for {timeout}s on {offer.name}",
                 job_id=job_id,
             )
-        prefix = f"jobs/{job_id}"
-        files = await asyncio.to_thread(bundle.job_files, workload)
-        await asyncio.to_thread(storage._prepare)
-        await asyncio.gather(*(storage.put(f"{prefix}/{name}", data) for name, data in files.items()))
-        artifact = await ArtifactStore(storage).put(bundle.runtime_archive(), suffix=".zip")
-        requirements = bundle.requirements(workload, storage.remote_requirements())
-        script = bootstrap.render(
-            python_version=workload.image.python_version,
-            requirements=requirements,
-            runtime_url=artifact.url,
-            runtime_sha256=artifact.sha256,
-            job_url=storage.url_for(prefix),
-            storage_options=storage.remote_options(),
-        )
-        session = "nc-" + job_id.removeprefix("job-")
-        job_dir = self._job_dir(job_id)
-        self._write_state(job_id, session=session, rate=rate, timeout=timeout, created_at=time.time())
+        return await super().submit(workload, job_id, offer)
+
+    def start(self, workload: Workload, job_id: str, offer: ComputeOffer, shipment: Shipment) -> tuple[str, dict[str, Any]]:
+        timeout = workload.resources.timeout
+        session, job_dir = "nc-" + job_id.removeprefix("job-"), self._job_dir(job_id)
+        self._write_state(job_id, rate=self.units_per_hour(offer.name), timeout=timeout, created_at=time.time())
         try:
             try:
-                await asyncio.to_thread(self.cli.new, session, RUNTIMES[offer.name].gpu_flag)
+                self.cli.new(session, RUNTIMES[offer.name].gpu_flag)
             except NotEntitledError:
                 denied = self._read_json(self._denied_file())
                 self._write_json(self._denied_file(), {**denied, offer.name: time.time()})
                 raise
-            sources = {"bootstrap.py": script, "run.sh": run_script(timeout, workload.image.python_version, requirements)}
-            files_b64 = {k: base64.b64encode(v.encode()).decode() for k, v in sources.items()}
-            await asyncio.to_thread(
-                self.cli.execute, session, _cell(_PREPARE, job_dir=job_dir, files=files_b64, marker=MARKER)
-            )
-            await self._upload_secrets(session, job_id, {**storage.remote_secrets(), **workload.secrets})
-            env = {"PYTHONUNBUFFERED": "1", **workload.env}
-            await asyncio.to_thread(
-                self.cli.execute, session, _cell(_LAUNCH, job_dir=job_dir, job_env=env, marker=MARKER)
-            )
-        except Exception as exc:
-            self._write_state(job_id, result=JobStatus(state=JobState.FAILED, failure=FailureKind.INFRASTRUCTURE, message=str(exc)).model_dump(mode="json"))
-            await self._stop(session)
-            await storage.delete_prefix(prefix)
-            if isinstance(exc, InfrastructureError):
-                raise InfrastructureError(str(exc), job_id=job_id) from exc
-            raise InfrastructureError(f"Could not start the job on Colab: {exc}", job_id=job_id) from exc
+            sources = {"bootstrap.py": shipment.script, "run.sh": run_script(timeout, shipment.python_version, shipment.requirements)}
+            files = {k: base64.b64encode(v.encode()).decode() for k, v in sources.items()}
+            self.cli.execute(session, _cell(_PREPARE, job_dir=job_dir, files=files, marker=MARKER))
+            self._upload_secrets(session, job_id, shipment.secrets)
+            self.cli.execute(session, _cell(_LAUNCH, job_dir=job_dir, job_env=shipment.env, marker=MARKER))
+        except BaseException:
+            self._state_file(job_id).unlink(missing_ok=True)  # holds no units any more
+            self._stop(session)
+            raise
         self._write_state(job_id, started_at=time.time())
-        return JobHandle(
-            job_id=job_id,
-            provider=self.name,
-            provider_job_id=session,
-            function=workload.name,
-            data={"prefix": prefix, "runtime": offer.name, "timeout": timeout},
-        )
+        return session, {"runtime": offer.name}
 
-    async def _upload_secrets(self, session: str, job_id: str, secrets: dict[str, str]) -> None:
+    def _upload_secrets(self, session: str, job_id: str, secrets: dict[str, str]) -> None:
         if not secrets:
             return
         local = self.root / "secrets" / f"{job_id}.json"
@@ -530,13 +465,13 @@ class ColabProvider(Provider):
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(secrets, f)
-            await asyncio.to_thread(self.cli.upload, session, local, f"{self._job_dir(job_id)}/secrets.json")
+            self.cli.upload(session, local, f"{self._job_dir(job_id)}/secrets.json")
         finally:
             local.unlink(missing_ok=True)
 
-    async def _stop(self, session: str) -> None:
+    def _stop(self, session: str) -> None:
         try:
-            await asyncio.to_thread(self.cli.stop, session)
+            self.cli.stop(session)
         except SessionLostError:
             pass
 
@@ -550,19 +485,20 @@ class ColabProvider(Provider):
                 self.cli.execute, handle.provider_job_id, _cell(_STATUS, job_dir=job_dir, marker=MARKER)
             )
         except SessionLostError as exc:
-            return await self._finish(handle, state, None, str(exc), lost=True)
+            return await self.finish(handle, state, None, str(exc), lost=True)
         except InfrastructureError as exc:
             started = state.get("started_at", time.time())
             if time.time() - started > state.get("timeout", 0) + 900:
-                return await self._finish(handle, state, None, f"runtime unreachable: {exc}")
+                return await self.finish(handle, state, None, f"runtime unreachable: {exc}")
             return JobStatus(state=JobState.RUNNING, message=f"could not reach the runtime: {exc}")
         if not state.get("rate_checked"):
             await self._observe_rate(handle, state)
         exit_text = info.get("exit")
         if exit_text is not None and exit_text.lstrip("-").isdigit():
-            return await self._finish(handle, state, int(exit_text), None)
+            code = int(exit_text)
+            return await self.finish(handle, state, EXIT_TIMEOUT if code == 137 else code)
         if not info.get("alive"):
-            return await self._finish(handle, state, None, "the job process died without an exit code")
+            return await self.finish(handle, state, None, "the job process died without an exit code")
         return JobStatus(state=JobState.RUNNING)
 
     async def _observe_rate(self, handle: JobHandle, state: dict[str, Any]) -> None:
@@ -579,85 +515,24 @@ class ColabProvider(Provider):
         if usage["rate"] > float(observed.get(runtime, 0.0)):
             self._write_json(self._rates_file(), {**observed, runtime: usage["rate"]})
 
-    async def _finish(
-        self, handle: JobHandle, state: dict[str, Any], exit_code: int | None, problem: str | None, *, lost: bool = False
-    ) -> JobStatus:
-        """Record the outcome, keep the log, and stop the runtime (billing stops)."""
-        runtime = time.time() - state["started_at"] if state.get("started_at") else None
-        if not lost:
-            await self._save_log(handle)
-        if state.get("cancelled"):
-            status = JobStatus(state=JobState.CANCELLED, failure=FailureKind.CANCELLED, runtime_seconds=runtime)
-        elif exit_code == 0:
-            status = JobStatus(state=JobState.SUCCEEDED, exit_code=0, runtime_seconds=runtime)
-        elif exit_code in (124, 137):
-            status = JobStatus(state=JobState.FAILED, failure=FailureKind.TIMEOUT, exit_code=exit_code, message="timed out", runtime_seconds=runtime)
-        else:
-            status = JobStatus(
-                state=JobState.FAILED,
-                failure=FailureKind.INFRASTRUCTURE,
-                exit_code=exit_code,
-                message=problem or f"exit code {exit_code}",
-                runtime_seconds=runtime,
-            )
-        await self._stop(handle.provider_job_id)
-        self._write_state(handle.job_id, result=status.model_dump(mode="json"))
-        return status
+    def release(self, handle: JobHandle) -> None:
+        self._stop(handle.provider_job_id)
 
-    def _log_file(self, job_id: str) -> Path:
-        return self.root / "logs" / f"{job_id}.log"
-
-    async def _save_log(self, handle: JobHandle) -> None:
-        try:
-            text = await self._tail(handle)
-        except InfrastructureError:
-            return
-        path = self._log_file(handle.job_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-    async def _tail(self, handle: JobHandle) -> str:
-        cell = _cell(_TAIL, job_dir=self._job_dir(handle.job_id), limit=_LOG_CHARS, marker=MARKER)
-        info = await asyncio.to_thread(self.cli.execute, handle.provider_job_id, cell)
-        return str(info.get("log", ""))
-
-    async def fetch_outputs(self, handle: JobHandle, names: list[str]) -> dict[str, bytes]:
-        storage = self.storage()
-        found: dict[str, bytes] = {}
-        for name in names:
-            try:
-                found[name] = await storage.get(f"{handle.data['prefix']}/{name}")
-            except FileNotFoundError:
-                pass
-        return found
-
-    async def logs(self, handle: JobHandle) -> str:
-        saved = self._log_file(handle.job_id)
-        if saved.exists():
-            return saved.read_text(encoding="utf-8")
+    async def live_log(self, handle: JobHandle) -> str:
         if "result" in self._read_state(handle.job_id):
             return ""
+        cell = _cell(_TAIL, job_dir=self._job_dir(handle.job_id), limit=_LOG_CHARS, marker=MARKER)
         try:
-            return await self._tail(handle)
+            info = await asyncio.to_thread(self.cli.execute, handle.provider_job_id, cell)
         except InfrastructureError:
             return ""
+        return str(info.get("log", ""))
 
     async def cancel(self, handle: JobHandle) -> None:
-        state = self._read_state(handle.job_id)
-        if "result" in state:
-            return
-        state = self._write_state(handle.job_id, cancelled=True)
-        try:
-            await asyncio.to_thread(
-                self.cli.execute, handle.provider_job_id, _cell(_KILL, job_dir=self._job_dir(handle.job_id), marker=MARKER)
-            )
-        except InfrastructureError:
-            pass  # stopping the runtime ends the job anyway
-        await self._finish(handle, state, None, "cancelled")
-
-    async def cleanup(self, handle: JobHandle) -> None:
-        await self.cancel(handle)
-        await self._stop(handle.provider_job_id)
-        await self.storage().delete_prefix(handle.data["prefix"])
-        self._state_file(handle.job_id).unlink(missing_ok=True)
-        self._log_file(handle.job_id).unlink(missing_ok=True)
+        if "result" not in self._read_state(handle.job_id):
+            kill = _cell(_KILL, job_dir=self._job_dir(handle.job_id), marker=MARKER)
+            try:
+                await asyncio.to_thread(self.cli.execute, handle.provider_job_id, kill)
+            except InfrastructureError:
+                pass  # stopping the runtime ends the job anyway
+        await super().cancel(handle)

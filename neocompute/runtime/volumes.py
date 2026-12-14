@@ -14,8 +14,8 @@ A job reuses a ready build and otherwise builds the volume itself, then
 publishes it to the store for the next job. ``key`` is a hash of the pinned
 source, so a changed source is a different build.
 
-**Writable volumes** live in your home storage (or, without one, in the
-provider's store), as content-addressed blobs and a log of commits::
+**Writable volumes** live in your home storage, as content-addressed blobs
+and a log of commits::
 
     volumes/<name>/blobs/ab/abcdef...          file contents, by sha256
     volumes/<name>/log/<time>-<id>.json        {"changes": {path: entry | null}}
@@ -196,13 +196,8 @@ def build_source(source: dict[str, Any], dest: Path, job_dir: Path | None = None
         else:
             fs.get_file(root, str(dest / PurePosixPath(root).name))
     elif kind == "local":
-        if source.get("inline"):
-            if job_dir is None:
-                raise ValueError("an inline local source needs the job directory")
-            unpack_tree((job_dir / source["inline"]).read_bytes(), dest)
-        else:
-            fs, root = fs_for(source["from"]["url"], source["from"].get("options"))
-            download_tree(fs, f"{root}/{FILES}", dest)
+        fs, root = fs_for(source["from"]["url"], source["from"].get("options"))
+        download_tree(fs, f"{root}/{FILES}", dest)
     elif kind == "fn":
         from neocompute.runtime import serialization
 

@@ -14,8 +14,10 @@ TOML file whose ``[providers.<name>]`` tables are used as provider options.
 use is tracked) instead of a throwaway one, and ``NEOCOMPUTE_INTEGRATION_KEEP=1``
 leaves finished jobs for you to inspect (``ncpt cleanup`` removes them later).
 ``scripts/live_test.py`` sets all of these from ``.env``.
-``NEOCOMPUTE_INTEGRATION_STORAGE`` (optional, the home) enables the writable volume
-and checkpoint tests on remote providers. Each test cleans up its jobs.
+``NEOCOMPUTE_INTEGRATION_STORAGE`` is the home. Remote providers refuse to
+run without one, so set it for anything but ``local``. ``test_contract`` runs
+the provider contract (``tests/contract.py``) for real, cancellation included.
+Each test cleans up its jobs.
 Expect minutes per provider: remote jobs queue and install packages.
 """
 
@@ -28,7 +30,9 @@ from pathlib import Path
 
 import pytest
 
+import contract
 import neocompute as nc
+from neocompute.engine import jobcontext
 from neocompute.providers import get_provider, provider_availability
 
 pytestmark = pytest.mark.integration
@@ -73,7 +77,7 @@ def bump():
 def provider(request, isolated_state):
     name = request.param
     _configure(name)
-    reason = provider_availability(name)
+    reason = provider_availability(name) or jobcontext.storage_reach(get_provider(name), jobcontext.home_storage(nc.get_config()))
     if reason:
         pytest.skip(f"{name}: {reason}")
     plan = nc.plan(provider=name, timeout=600)
@@ -100,7 +104,7 @@ def _no_offer(name, kind, plan):
 
 def _configure(name):
     extra = {"state_dir": STATE_DIR} if STATE_DIR else {}
-    nc.configure(provider=name, free_only=not PAID, storage=STORAGE, poll_interval=5, providers=OPTIONS, **extra)
+    nc.configure(provider=name, free_only=not PAID, home=STORAGE, poll_interval=5, providers=OPTIONS, **extra)
 
 
 def _cleanup(name, calls):
@@ -170,10 +174,13 @@ def test_application_error(provider):
         call.get(timeout=TIMEOUT)
 
 
+def test_contract(provider):
+    name, _ = provider
+    contract.check(name, timeout=TIMEOUT)
+
+
 def test_volume_and_checkpoint(provider):
     name, calls = provider
-    if name != "local" and not STORAGE:
-        pytest.skip("set NEOCOMPUTE_INTEGRATION_STORAGE (the home) for writable volumes on remote providers")
     volume = nc.Volume("neocompute-integration")
     call = bump.spawn()
     calls.append(call)

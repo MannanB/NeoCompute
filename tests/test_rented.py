@@ -11,6 +11,8 @@ import asyncio
 import base64
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -20,9 +22,10 @@ from types import SimpleNamespace
 import pytest
 
 import neocompute as nc
+import contract
 from neocompute import admin
 from neocompute.core.job import FailureKind, JobHandle, JobState
-from neocompute.errors import InfrastructureError, UnsupportedCapabilityError
+from neocompute.errors import InfrastructureError
 from neocompute.providers import get_provider, register_provider
 from neocompute.providers._rented import parse_offer_name, render_wrapper
 from neocompute.providers.runpod import RunPodError, RunPodProvider
@@ -62,8 +65,17 @@ class Containers:
         base = {k: v for k, v in os.environ.items() if not k.startswith("NEOCOMPUTE") and k != "PYTHONPATH"}
         argv = [sys.executable if command[0] == "python" else command[0], *command[1:]]
         self.procs[ident] = subprocess.Popen(
-            argv, env={**base, "HOME": str(home), "USERPROFILE": str(home), **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            argv, env={**base, "HOME": str(home), "USERPROFILE": str(home), **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
         )
+
+    def preempt(self, ident: str, notice: bool = True) -> None:
+        """Take the machine back: SIGTERM first, or everything on it gone at once."""
+        if notice:
+            self.procs[ident].terminate()
+        else:
+            os.killpg(self.procs[ident].pid, signal.SIGKILL)
+            self.procs[ident].wait()
 
     def running(self, ident: str) -> bool | None:
         proc = self.procs.get(ident)
@@ -119,6 +131,7 @@ class FakeRunPodApi:
         self.created: list[dict] = []
         self.polls: dict[str, int] = {}
         self.no_capacity = False
+        self.no_spot_prices = False
         self.volumes: list[dict] = []
 
     def create_volume(self, name, size_gb, data_center):
@@ -137,6 +150,19 @@ class FakeRunPodApi:
         self.containers.start(ident, body["entrypoint"], {"RUNPOD_POD_ID": ident})
         return {"id": ident, "cost": 0.69, "status": "PROVISIONING"}
 
+    def spot_prices(self, cloud):
+        if self.no_spot_prices:
+            raise RunPodError(500, "graphql is down")
+        return {"NVIDIA GeForce RTX 4090": 0.20} if cloud == "secure" else {"NVIDIA GeForce RTX 4090": 0.10}
+
+    def create_spot_pod(self, spec):
+        if self.no_capacity:
+            raise RunPodError(400, "There are no instances currently available")
+        ident = f"pod{len(self.created)}"
+        self.created.append(spec)
+        self.containers.start(ident, shlex.split(spec["dockerArgs"]), {"RUNPOD_POD_ID": ident, **{e["key"]: e["value"] for e in spec["env"]}})
+        return {"id": ident, "cost": spec["bidPerGpu"] * spec["gpuCount"]}
+
     def get_pod(self, ident):
         running = self.containers.running(ident)
         if running is None:
@@ -151,7 +177,7 @@ class FakeRunPodApi:
 
 
 @pytest.fixture
-def runpod(storage, containers):
+def runpod(storage, containers, remote_home):
     api = FakeRunPodApi(containers)
 
     class FakeRunPod(RunPodProvider):
@@ -219,7 +245,7 @@ def test_runpod_existing_volume_and_no_volume(runpod):
 
 
 def test_runpod_offers_in_price_comparison(runpod, monkeypatch):
-    monkeypatch.setattr(admin, "available_providers", lambda: ["runpod-fake"])
+    monkeypatch.setattr("neocompute.admin.prices.available_providers", lambda: ["runpod-fake"])
     result = admin.compare_prices(asyncio.run(admin.offer_catalog()), gpu="RTX 4090", include_unavailable=True)
     rows = {r["offer"]: r for r in result["rows"]}
     assert rows["secure/NVIDIA GeForce RTX 4090"]["cloud"] == "secure" and rows["secure/NVIDIA GeForce RTX 4090"]["stock"] == "high"
@@ -276,9 +302,9 @@ def test_container_that_stops_without_a_result_fails(runpod, storage):
 
 
 MACHINES = [
-    {"id": 11, "machine_id": 901, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 16, "cpu_ram": 64000, "dph_total": 0.30, "datacenter": False},
-    {"id": 12, "machine_id": 902, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 8, "cpu_ram": 32000, "dph_total": 0.45, "datacenter": True},
-    {"id": 13, "machine_id": 903, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 12, "cpu_ram": 48000, "dph_total": 0.52, "datacenter": True},
+    {"id": 11, "machine_id": 901, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 16, "cpu_ram": 64000, "dph_total": 0.30, "min_bid": 0.10, "datacenter": False},
+    {"id": 12, "machine_id": 902, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 8, "cpu_ram": 32000, "dph_total": 0.45, "min_bid": 0.20, "datacenter": True},
+    {"id": 13, "machine_id": 903, "gpu_name": "RTX 4090", "num_gpus": 1, "gpu_ram": 24564, "cpu_cores_effective": 12, "cpu_ram": 48000, "dph_total": 0.52, "min_bid": 0.18, "datacenter": True},
     {"id": 14, "machine_id": 903, "gpu_name": "A100 SXM4", "num_gpus": 2, "gpu_ram": 81920, "cpu_cores_effective": 32, "cpu_ram": 256000, "dph_total": 2.10, "datacenter": True},
 ]  # fmt: skip
 
@@ -344,7 +370,7 @@ class FakeVastApi:
 
 
 @pytest.fixture
-def vast(storage, containers):
+def vast(storage, containers, remote_home):
     api = FakeVastApi(containers)
 
     class FakeVast(VastProvider):
@@ -398,7 +424,7 @@ def test_vast_volume_is_made_on_the_first_machine_and_pins_later_jobs(vast):
 
     provider._offers = None
     offers = asyncio.run(provider.offers())
-    assert {o.name for o in offers} == {"secure/RTX 4090"} and offers[0].price_per_hour == pytest.approx(0.45)  # only machine 902
+    assert {o.name for o in offers} == {"secure/RTX 4090", "spot/secure/RTX 4090"} and offers[0].price_per_hour == pytest.approx(0.45)  # only machine 902
     assert square.remote(3) == 9
     ask, body = vast.created[1]
     assert ask == 12 and body["volume_info"] == {"create_new": False, "volume_id": 300, "mount_path": "/neocompute-store"}
@@ -417,7 +443,7 @@ def test_vast_existing_volume(vast):
     nc.configure(providers={"vast-fake": {"volume_id": 42}})
     provider = get_provider("vast-fake")
     assert provider.volume() == {"id": 42, "machine_id": 903}
-    assert {o.name for o in asyncio.run(provider.offers())} == {"secure/RTX 4090", "secure/A100 SXM4:2"}  # machine 903's
+    assert {o.name for o in asyncio.run(provider.offers())} == {"secure/RTX 4090", "secure/A100 SXM4:2", "spot/secure/RTX 4090"}  # machine 903's
     nc.configure(providers={"vast-fake": {"volume_id": 99}})
     with pytest.raises(ConfigError, match="not found"):
         get_provider("vast-fake").volume()
@@ -501,8 +527,129 @@ def test_prices_need_no_home_but_jobs_do(containers, tmp_path):
     register_provider("runpod-homeless", Homeless)
     provider = get_provider("runpod-homeless")
     assert any(o.available for o in asyncio.run(provider.offers()))  # prices and stock without a home
-    assert "needs a home" in provider.capabilities().notes[0]
     nc.configure(provider="runpod-homeless", free_only=False)
-    with pytest.raises(UnsupportedCapabilityError, match="needs a home"):
+    with pytest.raises(nc.NoEligibleOfferError, match="needs a home"):
         square.remote(1)
     assert not api.created
+
+
+def test_runpod_meets_the_contract(runpod):
+    nc.configure(free_only=False)
+    contract.check("runpod-fake")
+
+
+def test_vast_meets_the_contract(vast):
+    nc.configure(free_only=False)
+    contract.check("vast-fake")
+
+
+# Spot
+
+
+posix = pytest.mark.skipif(os.name == "nt", reason="Windows processes cannot be asked to stop")
+
+
+def test_runpod_spot_offers_and_pod(runpod):
+    offers = {o.name: o for o in asyncio.run(get_provider("runpod-fake").offers())}
+    spot = offers["spot/secure/NVIDIA GeForce RTX 4090"]
+    assert spot.spot and spot.available and spot.base_name == "secure/NVIDIA GeForce RTX 4090"
+    assert spot.price_per_hour == pytest.approx(0.23, abs=1e-3)  # 0.20 x spot_bid 1.15
+    assert offers["spot/secure/NVIDIA GeForce RTX 4090:2"].price_per_hour == pytest.approx(0.46, abs=1e-3)
+    assert "spot/secure/NVIDIA A40" not in offers  # no bid price
+    assert not offers["spot/community/NVIDIA GeForce RTX 4090"].available  # community is off, spot or not
+
+    nc.configure(provider="runpod-fake", free_only=False, spot=True)
+    call = square.spawn(6)
+    assert call.get(timeout=60) == 36
+    pod = runpod.created[0]
+    assert pod["bidPerGpu"] == pytest.approx(0.23, abs=1e-3) and pod["cloudType"] == "SECURE" and pod["gpuTypeId"] == "NVIDIA GeForce RTX 4090"
+    assert call.handle.data["spot"] and "squaring 6" in call.logs()
+
+
+def test_runpod_without_spot_prices_still_has_on_demand(runpod):
+    runpod.no_spot_prices = True
+    offers = asyncio.run(get_provider("runpod-fake").offers())
+    assert offers and not any(o.spot for o in offers)
+
+
+def test_vast_spot_bids_on_the_cheapest_machine(vast):
+    offers = {o.name: o for o in asyncio.run(get_provider("vast-fake").offers())}
+    assert offers["spot/secure/RTX 4090"].price_per_hour == pytest.approx(0.207, abs=1e-3)  # machine 13: lowest bid, not lowest price
+    assert "spot/secure/A100 SXM4:2" not in offers  # no min_bid
+    nc.configure(provider="vast-fake", free_only=False, spot=True)
+    assert square.remote(5) == 25
+    ask, body = vast.created[0]
+    assert ask == 13 and body["price"] == pytest.approx(0.207, abs=1e-3)
+    assert {q["type"] for q in vast.queries} == {"bid", "on-demand"}
+
+
+def test_on_demand_never_sends_a_bid(vast):
+    nc.configure(provider="vast-fake", free_only=False)
+    assert square.remote(5) == 25
+    assert "price" not in vast.created[0][1]
+
+
+def test_spot_prices_compare_with_on_demand(runpod, monkeypatch):
+    monkeypatch.setattr("neocompute.admin.prices.available_providers", lambda: ["runpod-fake"])
+    result = admin.compare_prices(asyncio.run(admin.offer_catalog()), gpu="RTX 4090")
+    rows = {r["offer"]: r for r in result["rows"]}
+    assert rows["spot/secure/NVIDIA GeForce RTX 4090"]["spot_saves"] == pytest.approx(1 - 0.23 / 0.69, abs=1e-2)
+    assert rows["secure/NVIDIA GeForce RTX 4090"]["spot_saves"] is None
+    choice = next(c for c in result["choices"] if c["family"] == "RTX 4090")
+    assert choice["min_per_gpu_hour"] == pytest.approx(0.69) and choice["min_spot_per_gpu_hour"] == pytest.approx(0.23, abs=1e-3)
+
+
+@posix
+def test_runpod_spot_contract(runpod, containers):
+    nc.configure(free_only=False)
+    contract.check_spot("runpod-fake", lambda handle: containers.preempt(handle.provider_job_id))
+
+
+@posix
+def test_vast_spot_contract(vast, containers):
+    nc.configure(free_only=False)
+    contract.check_spot("vast-fake", lambda handle: containers.preempt(handle.provider_job_id))
+
+
+@posix
+def test_spot_container_gone_without_notice_is_preempted_and_deleted(vast, containers):
+    nc.configure(provider="vast-fake", free_only=False, max_preemptions=0)
+
+    @app.function(timeout=600, gpu="RTX 4090", spot="only")
+    def long_nap():
+        time.sleep(60)
+
+    call = long_nap.spawn()
+    while call.status().state is not JobState.RUNNING:
+        time.sleep(0.1)
+    containers.preempt(call.handle.provider_job_id, notice=False)
+    with pytest.raises(nc.PreemptedError, match="lost its spot machine"):
+        call.get(timeout=30)
+    assert containers.deleted == [call.handle.provider_job_id]  # or Vast.ai would resume it later
+
+
+def test_spot_bid_must_be_a_winning_one(tmp_path):
+    from neocompute.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="spot_bid"):
+        VastProvider(tmp_path, spot_bid=0.9)
+
+
+def test_runpod_graphql_requests(monkeypatch):
+    from neocompute.providers.runpod import GRAPHQL_URL, RunPodApi
+
+    sent = []
+
+    def send(method, url, body=None):
+        sent.append((method, url, body))
+        if "SpotPrices" in body["query"]:
+            return {"data": {"gpuTypes": [{"id": "A", "lowestPrice": {"minimumBidPrice": 0.2}}, {"id": "B", "lowestPrice": None}]}}
+        return {"data": {"podRentInterruptable": {"id": "p1", "costPerHr": 0.23}}} if body["variables"]["input"]["name"] == "ok" else {"errors": [{"message": "outbid"}]}
+
+    api = RunPodApi("key")
+    monkeypatch.setattr(api, "_send", send)
+    assert api.spot_prices("secure") == {"A": 0.2}
+    assert sent[0][:2] == ("POST", GRAPHQL_URL) and sent[0][2]["variables"] == {"input": {"gpuCount": 1, "secureCloud": True}}
+    assert api.create_spot_pod({"name": "ok"}) == {"id": "p1", "cost": 0.23}
+    with pytest.raises(RunPodError, match="outbid"):
+        api.create_spot_pod({"name": "no"})

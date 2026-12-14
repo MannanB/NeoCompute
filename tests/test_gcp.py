@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import neocompute as nc
+import contract
 from neocompute.core.job import FailureKind, JobHandle, JobState
 from neocompute.errors import ConfigError
 from neocompute.providers import get_provider, register_provider
@@ -189,7 +190,9 @@ class FakeGcpApi:
         name = f"projects/p/locations/{REGION}/jobs/{request['job_name']}"
         log = self.workdir / f"{request['job_name']}.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith("NEOCOMPUTE") and k != "PYTHONPATH"}
-        env.update(request["env"], HOME=str(self.home), PATH=self.path)
+        if "NEOCOMPUTE_NOTICE_URL" in request["env"]:  # this machine has no metadata server
+            env["NEOCOMPUTE_NOTICE_URL"] = (self.workdir / "preempted").as_uri()
+        env.update({k: v for k, v in request["env"].items() if k != "NEOCOMPUTE_NOTICE_URL"}, HOME=str(self.home), PATH=self.path)
         with open(log, "wb") as out:
             proc = subprocess.Popen(["sh", "-c", request["script"]], env=env, stdout=out, stderr=subprocess.STDOUT)
         _procs.append(proc)
@@ -226,7 +229,7 @@ class FakeGcpApi:
 
 
 @pytest.fixture
-def gcp(tmp_path):
+def gcp(tmp_path, remote_home):
     api = FakeGcpApi(tmp_path)
     storage = Storage((tmp_path / "bucket").as_uri(), auto_mkdir=True)
 
@@ -289,7 +292,7 @@ def test_credit_must_outlast_the_job(gcp):
 def test_small_credit_rejects_long_gpu_jobs(gcp):
     nc.configure(providers={"gcp-fake": credit(credit_usd=1.0)})
     plan = nc.plan(provider="gcp-fake", gpu=1, timeout=3 * 3600)
-    assert not plan.candidates and "USD of credit" in plan.explain()
+    assert not plan.candidates and "of credit but" in plan.explain()
 
 
 def test_explicit_prices_replace_the_catalog(gcp):
@@ -360,5 +363,45 @@ def test_gcs_storage_is_only_for_gcp_jobs(tmp_path):
     provider = GcpProvider(tmp_path, project="p", storage=Storage("memory://x"))
     provider._storage.remote_accessible = True
     assert provider.storage() is provider._storage
-    with pytest.raises(ConfigError, match="gs:// bucket"):
+    with pytest.raises(ConfigError, match="needs a home"):
         GcpProvider(tmp_path, project="p").storage()
+
+
+def test_meets_the_contract(gcp):
+    nc.configure(providers={"gcp-fake": credit()})
+    contract.check("gcp-fake")
+
+
+# Spot
+
+
+def test_spot_offers_have_their_own_price_and_quota(gcp):
+    gcp.quota = {"NVIDIA_T4_GPUS": 0.0, "PREEMPTIBLE_NVIDIA_T4_GPUS": 1.0, "GPUS_ALL_REGIONS": 1.0}
+    offers = {o.name: o for o in asyncio.run(get_provider("gcp-fake").offers())}
+    assert not offers["t4"].available and offers["spot/t4"].available
+    assert offers["spot/t4"].spot and offers["spot/t4"].price_per_hour == pytest.approx((0.007 * 4 + 0.0009 * 15 + 0.1) * 1.15, abs=1e-5)
+    assert "spot/l4" not in offers and "spot/a100" not in offers  # no exact Spot price: no Spot offer
+    gcp.quota = {"NVIDIA_T4_GPUS": 1.0, "GPUS_ALL_REGIONS": 1.0}
+    nc.configure(providers={"gcp-fake": {"max_concurrency": 3}})  # a fresh provider, without the cached quota
+    assert {o.name: o for o in asyncio.run(get_provider("gcp-fake").offers())}["spot/t4"].available  # standard quota covers Spot
+
+
+def test_spot_option_says_where_it_moved(tmp_path):
+    with pytest.raises(ConfigError, match="spot=True"):
+        GcpProvider(tmp_path, project="p", spot=True)
+
+
+def test_gcp_spot_contract(gcp, tmp_path):
+    import contract
+
+    def preempt(handle):
+        notice = tmp_path / "preempted"
+        notice.write_text("TRUE")
+        job = gcp.jobs[handle.provider_job_id]
+        assert job["request"]["spot"] and job["request"]["machine"] == "t4"
+        assert job["proc"].wait(timeout=60) == 143  # saved and stopped before the VM was
+        notice.unlink()
+        job["codes"] = [50001]
+
+    nc.configure(free_only=False)
+    contract.check_spot("gcp-fake", preempt)

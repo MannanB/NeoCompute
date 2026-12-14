@@ -11,15 +11,21 @@ unavailable with the reason, and the scheduler moves on.
 How a job runs, and why community offers are off by default, is in
 ``neocompute.providers._rented``. Every offer is paid, so ``free_only``
 rejects this provider; set ``free_only=False`` to use it. Job files travel
-through ``Config.storage``, which must be reachable from the internet.
+through your home, which must be reachable from the internet.
+
+**Spot.** Spot pods are cheaper and can be stopped at any time; RunPod
+documents no notice. RunPod's REST API has no spot pods, so their prices
+(``minimumBidPrice``) and creation (``podRentInterruptable``) go through its
+GraphQL API, as in RunPod's own CLI. You pay what you bid: ``spot_bid`` (1.15)
+times the lowest winning bid. If spot prices can't be read, only on-demand
+offers are listed.
 
 **Network volume.** Set ``volume_datacenter`` (e.g. ``"US-KS-2"``) and
 neocompute creates a network volume there named ``neocompute``
 (``volume_gb``, 50 GB by default, billed by RunPod per GB-month while it
 exists), or set ``volume_id`` too to use one you have. It is mounted at
 ``/neocompute-store`` in every pod and becomes this provider's own store:
-source volumes (datasets, models) are built once and kept there, and
-writable volumes and checkpoints live there when there is no home. A network
+source volumes (datasets, models) are built once and kept there. A network
 volume lives in one datacenter and works only in Secure Cloud, so with one
 set, every pod runs in that datacenter, stock is read for that datacenter
 only, and community offers are unavailable.
@@ -28,14 +34,17 @@ Options: ``api_key`` (default ``RUNPOD_API_KEY`` or ``ncpt login runpod``),
 ``clouds`` (["secure"]; add "community" to allow community pods),
 ``gpu_counts`` ([1, 2, 4, 8]), ``gpus`` (GPU type ids to offer; default
 all), ``image`` ("python:{python}-slim"), ``disk_gb`` (40),
-``max_concurrency`` (2), ``volume_datacenter`` (none), ``volume_id`` (none:
+``spot_bid`` (1.15), ``max_concurrency`` (2), ``volume_datacenter`` (none), ``volume_id`` (none:
 create one), ``volume_gb`` (50).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import logging
+import math
 import os
 import threading
 import urllib.error
@@ -44,13 +53,25 @@ import urllib.request
 from typing import Any
 
 from neocompute._http import ssl_context
-from neocompute.core.resources import ComputeOffer, GPUOffer
+from neocompute.core.resources import SPOT_PREFIX, ComputeOffer, GPUOffer
 from neocompute.core.workload import Workload
 from neocompute.errors import ConfigError, InfrastructureError
-from neocompute.providers._rented import CLOUDS, STORE_PATH, RentedGpuProvider, offer_name, parse_offer_name
+from neocompute.providers._rented import CLOUDS, STORE_PATH, RentedGpuProvider, bid, offer_name, parse_offer_name
 from neocompute.providers.base import ProviderStore
 
+log = logging.getLogger("neocompute.runpod")
+
 BASE_URL = "https://api.runpod.io/v2"
+GRAPHQL_URL = "https://api.runpod.io/graphql"
+_SPOT_PRICES = """query SpotPrices($input: GpuLowestPriceInput!) {
+  gpuTypes { id lowestPrice(input: $input) { minimumBidPrice } }
+}"""
+_CREATE_SPOT = """mutation CreateSpotPod($input: PodRentInterruptableInput!) {
+  podRentInterruptable(input: $input) { id costPerHr }
+}"""
+_SPOT_COMMAND = """python -c "import base64,os;exec(base64.b64decode(os.environ.pop('NEOCOMPUTE_RUN')))\""""
+"""GraphQL takes the container's command as one shell-like string: keep it trivial, and send the
+program itself in the environment."""
 _STOCK = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 _PHASES = {
     "PROVISIONING": "starting",
@@ -76,14 +97,22 @@ class RunPodError(InfrastructureError):
 
 
 class RunPodApi:
-    """The few REST v2 endpoints this adapter needs (standard library HTTP)."""
+    """The few REST v2 endpoints this adapter needs, and GraphQL for spot pods (standard library HTTP)."""
 
     def __init__(self, api_key: str, base_url: str = BASE_URL) -> None:
         self.api_key = api_key
         self.base_url = base_url
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None, query: dict[str, Any] | None = None) -> Any:
-        url = f"{self.base_url}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
+        return self._send(method, f"{self.base_url}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else ""), body)
+
+    def _graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        answer = self._send("POST", GRAPHQL_URL, {"query": query, "variables": variables}) or {}
+        if answer.get("errors"):
+            raise RunPodError(400, str(answer["errors"][0].get("message") or answer["errors"][0])[:300])
+        return answer.get("data") or {}
+
+    def _send(self, method: str, url: str, body: dict[str, Any] | None = None) -> Any:
         request = urllib.request.Request(
             url,
             data=json.dumps(body).encode() if body is not None else None,
@@ -115,6 +144,18 @@ class RunPodApi:
 
     def create_pod(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/pods", body)
+
+    def spot_prices(self, cloud: str) -> dict[str, float]:
+        """GPU type id -> lowest winning bid per GPU-hour in ``cloud`` (``secure`` or ``community``)."""
+        data = self._graphql(_SPOT_PRICES, {"input": {"gpuCount": 1, "secureCloud": cloud == "secure"}})
+        prices = {g.get("id"): (g.get("lowestPrice") or {}).get("minimumBidPrice") for g in data.get("gpuTypes") or []}
+        return {str(ident): float(price) for ident, price in prices.items() if ident and price}
+
+    def create_spot_pod(self, spec: dict[str, Any]) -> dict[str, Any]:
+        pod = self._graphql(_CREATE_SPOT, {"input": spec}).get("podRentInterruptable")
+        if not pod:
+            raise RunPodError(400, "no spot machine available at this bid")
+        return {"id": pod["id"], "cost": pod.get("costPerHr")}
 
     def get_pod(self, pod_id: str) -> dict[str, Any] | None:
         try:
@@ -202,9 +243,20 @@ class RunPodProvider(RentedGpuProvider):
         await asyncio.to_thread(self.volume)
         return ProviderStore(url=STORE_PATH, local=True)
 
+    def _spot_prices(self, cloud: str) -> dict[str, float]:
+        try:
+            return self.api.spot_prices(cloud)
+        except Exception as exc:  # on-demand offers must not depend on it
+            log.warning("Could not read RunPod's %s spot prices, listing on-demand only: %s", cloud, exc)
+            return {}
+
     async def market(self) -> list[ComputeOffer]:
         combos = [(cloud, count) for cloud in CLOUDS for count in self.gpu_counts]
-        listings = await asyncio.gather(*(asyncio.to_thread(self.api.gpus, cloud, count) for cloud, count in combos))
+        listings, bids = await asyncio.gather(
+            asyncio.gather(*(asyncio.to_thread(self.api.gpus, cloud, count) for cloud, count in combos)),
+            asyncio.gather(*(asyncio.to_thread(self._spot_prices, cloud) for cloud in CLOUDS)),
+        )
+        spot = dict(zip(CLOUDS, bids))
         offers: list[ComputeOffer] = []
         for (cloud, count), gpus in zip(combos, listings):
             for gpu in gpus:
@@ -227,24 +279,55 @@ class RunPodProvider(RentedGpuProvider):
                 else:
                     stock = _STOCK.get(str(gpu.get("availability") or "").upper())
                     blocked = self.cloud_blocked(cloud) or (None if stock else f"none free in RunPod's {cloud} cloud right now")
-                offers.append(
-                    ComputeOffer(
-                        provider=self.name,
-                        name=offer_name(cloud, ident, count),
-                        gpu=GPUOffer(type=ident, count=count, vram_gb=gpu.get("memory")),
-                        # the catalog's figures are for the whole pod at this GPU count
-                        cpu=float(gpu["minVcpuCount"]) if gpu.get("minVcpuCount") else None,
-                        memory_gb=float(gpu["minRam"]) if gpu.get("minRam") else None,
-                        price_per_hour=float(per_gpu) * count,
-                        available=blocked is None,
-                        unavailable_reason=blocked,
-                        cloud=cloud,
-                        stock=stock,
-                    )
+                offer = ComputeOffer(
+                    provider=self.name,
+                    name=offer_name(cloud, ident, count),
+                    gpu=GPUOffer(type=ident, count=count, vram_gb=gpu.get("memory")),
+                    # the catalog's figures are for the whole pod at this GPU count
+                    cpu=float(gpu["minVcpuCount"]) if gpu.get("minVcpuCount") else None,
+                    memory_gb=float(gpu["minRam"]) if gpu.get("minRam") else None,
+                    price_per_hour=float(per_gpu) * count,
+                    available=blocked is None,
+                    unavailable_reason=blocked,
+                    cloud=cloud,
+                    stock=stock,
                 )
+                offers.append(offer)
+                if ident in spot[cloud]:
+                    price = bid(spot[cloud][ident], self.spot_bid) * count
+                    offers.append(offer.model_copy(update={"name": SPOT_PREFIX + offer.name, "spot": True, "price_per_hour": price}))
         return offers
 
+    def _launch_spot(self, workload: Workload, job_id: str, offer: ComputeOffer, image: str, command: list[str]) -> dict[str, Any]:
+        cloud, gpu, count = parse_offer_name(offer.base_name)
+        spec: dict[str, Any] = {
+            "name": f"neocompute-{job_id}",
+            "imageName": image,
+            "gpuTypeId": gpu,
+            "gpuCount": count,
+            "bidPerGpu": round((offer.price_per_hour or 0) / count, 4),
+            "cloudType": cloud.upper(),
+            "containerDiskInGb": self.disk_gb,
+            "volumeInGb": 0,
+            "dockerArgs": _SPOT_COMMAND,
+            "env": [{"key": "NEOCOMPUTE_RUN", "value": base64.b64encode(command[-1].encode()).decode()}],
+        }
+        volume = self.volume()
+        if volume:
+            spec.update(networkVolumeId=volume, volumeMountPath=STORE_PATH, dataCenterId=self.volume_datacenter)
+        if workload.resources.cpu:
+            spec["minVcpuCount"] = math.ceil(workload.resources.cpu)
+        if workload.resources.memory_gb:
+            spec["minMemoryInGb"] = math.ceil(workload.resources.memory_gb)
+        return self.api.create_spot_pod(spec)
+
     def launch(self, workload: Workload, job_id: str, offer: ComputeOffer, image: str, command: list[str]) -> tuple[str, float | None]:
+        if offer.spot:
+            try:
+                pod = self._launch_spot(workload, job_id, offer, image, command)
+            except RunPodError as exc:
+                raise InfrastructureError(f"RunPod could not start {offer.name}: {exc.detail}", job_id=job_id) from exc
+            return str(pod["id"]), pod.get("cost") or offer.price_per_hour
         cloud, gpu, count = parse_offer_name(offer.name)
         body: dict[str, Any] = {
             "name": f"neocompute-{job_id}",

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "neocompute"
 dynamic = ["version"]
-description = "Run decorated Python functions on any compute provider, preferring free quotas."
+description = "Modal-style Python functions on any GPU provider, with your own accounts and bucket. Free compute first."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

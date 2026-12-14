@@ -1,14 +1,14 @@
 """The local dashboard: ``ncpt dashboard``.
 
-A small standard-library HTTP server bound to 127.0.0.1 serves one static
-page and a JSON API over ``neocompute.admin``. It never leaves this
+A small standard-library HTTP server bound to 127.0.0.1 serves one page
+(``static/index.html``, ``app.css``, ``app.js``) and a JSON API over ``neocompute.admin``. It never leaves this
 machine. Every API request must carry the token printed in the URL the
 command opens, and the ``Host`` header must name this server, so other web
 pages open in the same browser cannot read or cancel your jobs.
 
 Data comes straight from the state store; unfinished jobs are refreshed
 from their providers at most every few seconds, and provider offers and
-quotas (which may call provider APIs) at most once a minute.
+credits (which may call provider APIs) at most once a minute.
 """
 
 from __future__ import annotations
@@ -35,8 +35,14 @@ log = logging.getLogger("neocompute.dashboard")
 JOB_REFRESH_SECONDS = 4.0
 SLOW_CACHE_SECONDS = 60.0
 
-_FONTS = {"/fonts/manrope.woff2": "manrope.woff2"}
-"""Fonts the page loads: Manrope (SIL Open Font License, see static/fonts/Manrope-OFL.txt)."""
+_STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/fonts/manrope.woff2": ("fonts/manrope.woff2", "font/woff2"),  # SIL Open Font License: fonts/Manrope-OFL.txt
+}
+"""The page. Served without the token: it holds no data of yours."""
 
 
 class _Cache:
@@ -128,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
@@ -162,12 +168,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.FORBIDDEN, "unexpected Host header")
         parsed = urlparse(self.path)
         path = parsed.path
-        if method == "GET" and path in ("/", "/index.html"):
-            page = resources.files("neocompute.dashboard").joinpath("static/index.html").read_bytes()
-            return self._send(200, page, "text/html; charset=utf-8")
-        if method == "GET" and path in _FONTS:
-            font = resources.files("neocompute.dashboard").joinpath("static/fonts", _FONTS[path]).read_bytes()
-            return self._send(200, font, "font/woff2", cache=True)
+        if method == "GET" and path in _STATIC:
+            name, content_type = _STATIC[path]
+            body = resources.files("neocompute.dashboard").joinpath("static", *name.split("/")).read_bytes()
+            return self._send(200, body, content_type, cache=name.startswith("fonts/"))
         if not path.startswith("/api/"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         if not self._authorized():
@@ -195,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "version": __version__})
             case ("GET", ["summary"]):
                 self.server.refresh_jobs()
-                self._json(admin.summary(days=int(_number(query.get("days"), 14))))
+                self._json(admin.summary())
             case ("GET", ["jobs"]):
                 self.server.refresh_jobs()
                 limit = int(min(max(_number(query.get("limit"), 200), 1), 5000))
@@ -219,11 +223,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"cleaned": asyncio.run(admin.cleanup(older_than=timedelta(days=days)))})
             case ("GET", ["providers"]):
                 self._json(cache.get("providers", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.providers_overview()), force))
-            case ("GET", ["usage"]):
-                days = min(max(_number(query.get("days"), 30), 1), 366)
-                self._json(cache.get(f"usage-{days:g}", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.usage_overview(days)), force))
-            case ("GET", ["quotas"]):
-                self._json(cache.get("quotas", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.quotas_overview()), force))
+            case ("GET", ["spend"]):
+                self.server.refresh_jobs()
+                self._json(admin.spend(min(max(_number(query.get("days"), 30), 1), 366)))
+            case ("GET", ["credits"]):
+                self._json(cache.get("credits", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.credits()), force))
             case ("GET", ["prices"]):
                 catalog = cache.get("catalog", SLOW_CACHE_SECONDS, lambda: asyncio.run(admin.offer_catalog()), force)
                 count = query.get("count")

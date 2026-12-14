@@ -428,3 +428,108 @@ def login(provider: str, **credentials: str) -> LoginResult:
     if empty:
         raise ValueError(f"{provider} login got an empty {', '.join(empty)}")
     return entry.save(values)
+
+
+# Credentials for a detached run, whose script uses your providers from another machine
+
+
+@dataclass(frozen=True)
+class Portable:
+    env: dict[str, str] = field(default_factory=dict)
+    files: dict[str, str] = field(default_factory=dict)
+    """Path (``~/...``) -> text, for what an SDK reads only from a file."""
+
+
+def _env(*names: str) -> dict[str, str]:
+    return {n: os.environ[n] for n in names if os.environ.get(n)}
+
+
+def _first_file(*paths: str) -> str | None:
+    for path in paths:
+        try:
+            return Path(path).expanduser().read_text(encoding="utf-8").strip() or None
+        except OSError:
+            continue
+    return None
+
+
+def _modal_portable() -> Portable | None:
+    env = _env("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+    if len(env) == 2:
+        return Portable(env)
+    import tomllib
+
+    profiles = tomllib.loads(_first_file(os.environ.get("MODAL_CONFIG_PATH", "~/.modal.toml")) or "")
+    wanted = os.environ.get("MODAL_PROFILE")
+    found = profiles.get(wanted) if wanted else next((p for p in profiles.values() if p.get("active")), None)
+    found = found or (next(iter(profiles.values())) if len(profiles) == 1 else None)
+    if not found or not found.get("token_id"):
+        return None
+    return Portable({"MODAL_TOKEN_ID": found["token_id"], "MODAL_TOKEN_SECRET": found["token_secret"]})
+
+
+def _hf_portable() -> Portable | None:
+    from huggingface_hub import get_token
+
+    token = get_token()
+    return Portable({"HF_TOKEN": token}) if token else None
+
+
+def _key_portable(name: str, value: str | None) -> Portable | None:
+    value = os.environ.get(name) or value
+    return Portable({name: value}) if value else None
+
+
+def _lightning_portable() -> Portable | None:
+    load_lightning_key()
+    env = _env("LIGHTNING_API_KEY", "LIGHTNING_AUTH_TOKEN", "LIGHTNING_USER_ID")
+    if env:
+        return Portable(env)
+    signed_in = _first_file("~/.lightning/credentials.json")
+    return Portable(files={"~/.lightning/credentials.json": signed_in}) if signed_in else None
+
+
+def _kaggle_portable() -> Portable | None:
+    env = _env("KAGGLE_API_TOKEN") or _env("KAGGLE_USERNAME", "KAGGLE_KEY")
+    if env:
+        return Portable(env)
+    token = _first_file("~/.kaggle/access_token", "~/.kaggle/access_token.txt")
+    if token:
+        return Portable({"KAGGLE_API_TOKEN": token})
+    legacy = _first_file("~/.kaggle/kaggle.json")
+    return Portable(files={"~/.kaggle/kaggle.json": legacy}) if legacy else None
+
+
+def _ssh_portable() -> Portable | None:
+    from neocompute.providers.ssh import settings
+
+    values = settings(get_config().providers.get("ssh", {}))
+    if not values.get("host") or not values.get("password"):
+        return None
+    return Portable({f"NEOCOMPUTE_SSH_{k.upper()}": str(values[k]) for k in ("host", "user", "port", "password") if values.get(k)})
+
+
+_PORTABLE: dict[str, Callable[[], Portable | None]] = {
+    "modal": _modal_portable,
+    "huggingface": _hf_portable,
+    "runpod": lambda: _key_portable("RUNPOD_API_KEY", stored_credentials("runpod").get("api_key")),
+    "vast": lambda: _key_portable("VAST_API_KEY", _first_file("~/.config/vastai/vast_api_key", "~/.vast_api_key")),
+    "thunder": lambda: _key_portable("TNR_API_TOKEN", _first_file("~/.thunder/token")),
+    "lightning": _lightning_portable,
+    "kaggle": _kaggle_portable,
+    "ssh": _ssh_portable,
+}
+_NOT_PORTABLE = {
+    "colab": "its browser sign-in stays on this machine",
+    "gcp": "your Google sign-in stays on this machine",
+    "ssh": "your SSH keys stay on this machine (a password login can be used)",
+}
+
+
+def portable(provider: str) -> Portable | str:
+    """What another machine needs to use ``provider`` as you, or why it can't."""
+    try:
+        found = _PORTABLE[provider]() if provider in _PORTABLE else None
+    except Exception as exc:
+        return f"could not read its credentials: {exc}"
+    return found or _NOT_PORTABLE.get(provider, "its credentials could not be read")

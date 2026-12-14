@@ -17,10 +17,11 @@ ncpt [--state-dir PATH] [--provider NAME] COMMAND [ARGS]
 
 - [Getting started](#getting-started): `init`
 - [Configuration](#configuration): `config init`, `config show`, `config path`
+- [Home](#home): `home`
 - [Logging in](#logging-in): `login`
-- [At a glance](#at-a-glance): `overview`, `usage`
-- [Jobs](#jobs): `jobs`, `status`, `logs`, `result`, `cancel`, `cleanup`
-- [Providers, prices and quotas](#providers-prices-and-quotas): `providers`, `prices`, `quotas`, `plan`
+- [At a glance](#at-a-glance): `overview`, `spend`
+- [Jobs](#jobs): `run`, `jobs`, `status`, `logs`, `result`, `cancel`, `cleanup`
+- [Providers, prices and credits](#providers-prices-and-credits): `providers`, `prices`, `quotas`, `plan`
 - [Volumes](#volumes): `volumes list`, `ls`, `upload`, `download`, `rm`, `delete`
 - [Dashboard](#dashboard): `dashboard`
 - [Other](#other): `version`
@@ -47,24 +48,31 @@ The file is `~/.neocompute/config.toml`, or `$NEOCOMPUTE_CONFIG`. Precedence, lo
 
 1. defaults
 2. the config file
-3. `NEOCOMPUTE_PROVIDER`, `NEOCOMPUTE_FREE_ONLY`, `NEOCOMPUTE_STATE_DIR`, `NEOCOMPUTE_HOME`
+3. `NEOCOMPUTE_PROVIDER`, `NEOCOMPUTE_FREE_ONLY`, `NEOCOMPUTE_SPOT`, `NEOCOMPUTE_STATE_DIR`, `NEOCOMPUTE_HOME`
 4. `nc.configure(...)` in Python, or `--provider` / `--state-dir` on the command line
 
 ```toml
 provider = "auto"
-auto_providers = ["local", "kaggle", "modal"]
+auto_providers = ["local", "ssh", "modal"]   # default: every provider you're logged in to
 free_only = true
-home = "hf://buckets/me/neocompute"     # or gs://..., s3://...
+home = "s3://my-bucket/neocompute"           # or gs://..., hf://buckets/...
 max_attempts = 3
-
-[providers.kaggle]
-gpu_hours_per_week = 30
 
 [providers.modal]
 monthly_credits_usd = 30
 ```
 
 The keys are those of `nc.Config` ([library docs](lib.md#configuration)). Per-provider options are listed in [providers.md](providers.md).
+
+## Home
+
+```bash
+ncpt home s3://my-bucket/neocompute   # set it: writes `home` to the config file
+ncpt home                             # show it
+ncpt home --no-check                  # skip the write-and-read-back test
+```
+
+The home is the bucket that holds writable volumes, checkpoints and job files ([why](providers.md#home-storage)). Every remote provider needs a home its jobs can reach; without one, only local jobs run. The command writes and reads back a test file to check this machine can use the home, then lists each provider and whether its jobs can reach it. It exits with status 1 if the home isn't writable.
 
 ## Logging in
 
@@ -104,17 +112,43 @@ The dashboard's overview in the terminal. `ncpt status` with no ID shows the sam
 - one line of settings: default provider, `free_only`
 - jobs, success rate, GPU hours, spend at list price (and what was actually paid), and jobs running now, over the last `--days` (default 14)
 - jobs per day as a sparkline, with the days that had failures marked
-- usage per provider (see `ncpt usage`)
-- free allowances with meters
+- spend per provider (see `ncpt spend`)
+- free credits with meters
 - running jobs and the last few failures
 
 `--watch` (`-w`) redraws it every `--interval` seconds (default 5) until Ctrl+C. Provider billing APIs are still asked at most once a minute.
 
-### `ncpt usage [--days N] [--json]`
+### `ncpt spend [--by provider|function|gpu] [--days N] [--calls N] [--json]`
 
-Per provider, over the last `--days` calendar days (default 30, today included): jobs, running, failed, hours, GPU hours, cost at list price and the part actually paid (outside free allowances). Then each provider's free allowances. When a provider's credits are still covering the whole bill (Modal reports this), the allowance row says so instead of showing an empty meter.
+What your jobs cost over the last `--days` calendar days (default 30, today included), and who paid: **you**, a free **credit**, or nobody because the hardware is free. Broken down by provider (the default), function or GPU model, then the most expensive calls with all their attempts added up.
+
+```bash
+ncpt spend                       # by provider
+ncpt spend --by function         # which of your functions is the expensive one
+ncpt spend --by gpu --days 7
+```
+
+Figures are run time × hourly price from the history on this machine: start-up time, storage and tax are on the provider's bill and not here. Jobs whose price isn't known are counted separately, never as $0. When a provider reports its own bill (Modal does), that's shown next to its credits.
 
 ## Jobs
+
+### `ncpt run SCRIPT [ARGS...]`
+
+Runs a script here, like `python SCRIPT`. With `--detach`, runs it on a small machine that stays on, so you can close this one ([how it works](lib.md#detached-runs)). Options go before the script's name.
+
+```bash
+ncpt run --detach sweep.py --lr 3e-4
+ncpt run --detach --on ssh --timeout 3d --with pandas sweep.py
+```
+
+| With `--detach` | |
+| --- | --- |
+| `-d`, `--detach` | run the script elsewhere and return at once |
+| `--on PROVIDER` | where; default: `ssh` if set up, else the cheapest of Modal, Hugging Face, GCP and Lightning |
+| `--timeout T` | how long the whole script may take: `90m`, `12h`, `2d` (default `24h`) |
+| `--with PACKAGE` | a package the script imports, besides its `# /// script` block. Repeatable |
+| `--env NAME` | pass this shell variable on. Repeatable |
+| `-p`, `--provider NAME` | send only these providers' logins. Repeatable |
 
 ### `ncpt jobs`
 
@@ -132,7 +166,7 @@ Lists recent jobs, newest first, with what each cost at list price. It asks prov
 
 ### `ncpt status [ID] [--json]`
 
-Without an ID, the same as `ncpt overview`. With one, shows one job, refreshed from its provider: state, provider, offer, timings, failure kind and message. It also lists every attempt of its call, so you can see where a failover went.
+Without an ID, the same as `ncpt overview`. With one, shows one job, refreshed from its provider: state, provider, offer, timings, failure kind and message. It also lists every attempt of its call, so you can see where a failover went, and for a detached run the jobs it started.
 
 ### `ncpt logs ID [-f]`
 
@@ -144,7 +178,7 @@ Waits for a call to finish and prints its return value. Failover still happens i
 
 ### `ncpt cancel ID`
 
-Cancels a job. Kaggle has no cancel API, so for Kaggle jobs this prints a link to stop it by hand.
+Cancels a job. For a detached run, stops the script and then every job it had running. A Kaggle kernel stops itself within about 10 seconds of the request reaching your home, because Kaggle's API can't stop one.
 
 ### `ncpt cleanup [ID] [--older-than DAYS] [--forget] [-y]`
 
@@ -159,11 +193,11 @@ Releases provider resources held by finished jobs: job files, remote bundles, Ka
 
 Run it after jobs that ended while no client was watching. A Thunder instance, RunPod pod, Vast.ai instance or Colab runtime keeps billing until it's deleted.
 
-## Providers, prices and quotas
+## Providers, prices and credits
 
 ### `ncpt providers [--offers] [--json]`
 
-Shows each provider, whether it's usable on this machine and, if not, why (not installed, no credentials, no home, ...). It also shows whether each one supports GPUs, volumes and cancel. `--offers` lists each provider's hardware and price per hour; this calls provider APIs.
+Shows each provider, whether it's usable on this machine and, if not, why (not installed, no credentials, no home, ...). `--offers` lists each provider's hardware and price per hour; this calls provider APIs.
 
 ### `ncpt prices [GPU] [options]`
 
@@ -173,7 +207,7 @@ Compares the price of one kind of hardware across every provider that's set up h
 ncpt prices                      # every GPU model on offer, with the cheapest price per GPU-hour
 ncpt prices T4                   # every T4 offer
 ncpt prices A100 --count 2       # only 2×A100 machines
-ncpt prices A100 --hours 10      # and what 10 hours would cost you after free allowances
+ncpt prices A100 --hours 10      # and what 10 hours would cost you after free credits
 ncpt prices cpu --cpu 8 --memory 32
 ```
 
@@ -185,18 +219,18 @@ ncpt prices cpu --cpu 8 --memory 32
 | `--cpu N`, `--memory GB` | minimums; usage-billed offers (Modal) are also priced for these |
 | `-H`, `--hours H` | price a run this long (default 1) |
 | `--sort` | `auto` (per GPU-hour for GPUs, per hour for CPU), `hour`, `gpu-hour` or `yours` |
-| `--all` | include offers that are unavailable right now (no quota in the region, allowance used up) |
+| `--all` | include offers that are unavailable right now (no quota in the region, sold out, GPU hours used up) |
 | `--json` | machine-readable output |
 
-Each row shows the list price per hour and per GPU-hour, the list cost of `--hours`, and **you pay**: the cost after your remaining free allowances and credits. An allowance covers hours until it runs out, then list price applies. A free allowance that can't be paid past (Kaggle hours, Colab units) shows `only Nh` when it can't cover the whole run. Notes mark free offers, allowances, credits, offers `free_only` would block, and providers outside `auto_providers`.
+Each row shows the list price per hour and per GPU-hour, the list cost of `--hours`, and **you pay**: the cost after your remaining free credits. A credit covers hours until it runs out, then list price applies. One that can't be paid past (Kaggle GPU hours, Colab units) shows `only Nh` when it can't cover the whole run. Notes mark free offers, credits, [spot offers](lib.md#spot-machines) with their saving over the same hardware on demand, offers `free_only` would block, and providers outside `auto_providers`.
 
 Unlike `ncpt providers --offers`, this asks *every* ready provider for offers, not only those in `auto_providers`, so it calls their APIs. Providers that aren't set up are listed at the end; their prices can't be read without credentials. An unknown model exits with status 1 and lists what's on offer.
 
 ### `ncpt quotas [--json]`
 
-Shows free allowances (Kaggle GPU hours, Modal credit, GCP trial credit, Colab units, ...) as meters: what's left, the limit, what running jobs hold in reserve, and when it resets or expires. Each row says whether the numbers come from the provider or from local tracking.
+Shows free credits (Modal, GCP trial, Colab units, ...) as meters: what's left, the limit, what running jobs hold in reserve, and when it resets or expires. Each row says whether the numbers come from the provider or from local tracking.
 
-### `ncpt plan [--gpu G] [--cpu C] [--memory GB] [--timeout S] [--provider P] [--json]`
+### `ncpt plan [--gpu G] [--cpu C] [--memory GB] [--timeout S] [--spot yes|no|only] [--provider P] [--json]`
 
 Shows where a job with these requirements would run, without submitting anything: the eligible offers ranked best first, then every rejected offer with its reason.
 
@@ -204,13 +238,14 @@ Shows where a job with these requirements would run, without submitting anything
 ncpt plan --gpu T4 --timeout 1800
 ncpt plan --gpu A100:2 --memory 64
 ncpt plan --gpu 1 --provider modal
+ncpt plan --gpu A100 --spot yes      # with spot offers in the ranking
 ```
 
-`--gpu` accepts a count (`1`), a type (`T4`) or both (`A100:2`). `--timeout` matters because an allowance must cover the whole timeout.
+`--gpu` accepts a count (`1`), a type (`T4`) or both (`A100:2`). `--timeout` matters because a credit must cover the whole timeout.
 
 ## Volumes
 
-These commands manage **writable** volumes: the copy in your home, or this machine's copy if you have no home. See [volumes in the library docs](lib.md#volumes).
+These commands manage **writable** volumes, which live in your home. See [volumes in the library docs](lib.md#volumes).
 
 ```bash
 ncpt volumes list [--json]             # name, files, size, last change

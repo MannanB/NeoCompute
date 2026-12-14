@@ -3,8 +3,8 @@
 A job bundle is a flat set of files: the workload's inputs (``payload.pkl``),
 ``manifest.json``, and one deterministic archive per code mount, so equal
 directories give equal bytes and the same hash. Providers move the bundle
-however suits them: as call arguments (Modal), inlined in a script (Kaggle)
-or through storage (Hugging Face).
+however suits them: as call arguments (Modal), inlined in a script (SSH)
+or through the home (everyone else).
 """
 
 from __future__ import annotations
@@ -30,6 +30,20 @@ _FIXED_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 
 def _ignored(name: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(name, p) for p in patterns)
+
+
+def tree_size(root: Path, ignore: tuple[str, ...], stop: int) -> int:
+    """Bytes ``archive_mount`` would read from ``root``; gives up counting once over ``stop``."""
+    total = 0
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not _ignored(d, ignore)]
+        for name in files:
+            path = Path(folder, name)
+            if not _ignored(name, ignore) and path.is_file():
+                total += path.stat().st_size
+                if total > stop:
+                    return total
+    return total
 
 
 def archive_mount(mount: Mount) -> bytes:

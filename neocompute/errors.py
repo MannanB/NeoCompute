@@ -8,6 +8,7 @@ Job failures are split by cause:
   when it cannot be reconstructed). Retrying elsewhere will not help.
 * ``InfrastructureError``: the environment failed (crash, kill, lost process,
   submission error). Retrying on another provider may help.
+  ``PreemptedError`` is the spot-machine case.
 * ``FunctionTimeoutError`` and ``JobCancelledError``: the job was stopped.
 """
 
@@ -44,6 +45,10 @@ class JobError(ComputeError):
 
 class InfrastructureError(JobError):
     """The compute environment failed; the job may succeed elsewhere."""
+
+
+class PreemptedError(InfrastructureError):
+    """The spot machine was taken back, and the call ran out of ways to continue."""
 
 
 class FunctionTimeoutError(JobError):

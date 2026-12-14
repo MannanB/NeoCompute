@@ -39,7 +39,6 @@ _HF_TYPES = {"datasets": "dataset", "spaces": "space", "models": "model"}
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _PIN_TTL = 600.0
 _pins: dict[tuple[str, str, str | None], tuple[float, str | None]] = {}
-INLINE_LIMIT = 64 * 1024 * 1024  # local data sent inside the job bundle when nothing else can carry it
 
 
 def parse_source(source: str | os.PathLike[str] | Callable[..., Any]) -> dict[str, Any]:
@@ -186,21 +185,19 @@ def publish_local(path: Path, url: str, options: dict[str, Any], key: str) -> No
 
 
 def local_store_dir(config: Config) -> Path:
-    """The local provider's store, and where writable volumes live without a home."""
+    """The local provider's store: a cache of source-volume builds."""
     return config.state_dir / "store"
 
 
 def volume_log(name: str, config: Config) -> tuple[rv.VolumeLog, str]:
-    """The writable volume ``name`` as this machine sees it: in the home, else the local copy."""
-    if config.storage:
-        from neocompute.storage import open_storage
+    """The writable volume ``name`` as this machine sees it, in the home."""
+    from neocompute.storage import open_storage
 
-        storage = open_storage(config.storage, **config.storage_options)
-        storage._prepare()
-        url = storage.url_for(f"volumes/{name}")
-        fs, root = rv.fs_for(url, storage.options)
+    if config.home:
+        storage = open_storage(config.home, **config.storage_options)
     else:
-        path = local_store_dir(config) / "volumes" / name
-        url = str(path)
-        fs, root = rv.fs_for(url, {})
+        storage = open_storage(str(config.state_dir / "storage"))  # jobcontext.local_home_dir
+    storage._prepare()
+    url = storage.url_for(f"volumes/{name}")
+    fs, root = rv.fs_for(url, storage.options)
     return rv.VolumeLog(fs, root), url

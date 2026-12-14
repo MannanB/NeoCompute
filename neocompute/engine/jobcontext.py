@@ -2,14 +2,17 @@
 
 Each attempt of a call gets its own ``context.json`` input: the call and
 job ids, the attempt number, the volumes to mount and the checkpoint
-location. What a job can use depends on where it runs:
+location.
 
-* writable volumes and checkpoints go to the home storage if the provider
-  can reach it, otherwise to the provider's own store;
-* source volumes are kept in the provider's store if it has one, and are
-  built in the job otherwise;
-* local data for a source volume is copied to the provider's store if this
-  machine can reach it, else to the home, else sent inside the job bundle.
+Everything that must outlive a job lives in one place, the home storage
+(``Config.home``): writable volumes, checkpoints, and local data shipped to
+remote jobs. Without a configured home, the home is a directory under the
+state dir that only local jobs can reach, and no remote provider runs jobs
+(see ``storage_reach``).
+
+A provider's own store (a Modal Volume, an SSH machine's disk) is only a
+cache: source volumes are built there once and reused. It never holds data
+you would lose by switching provider.
 
 Credentials travel only through the provider's secret mechanism.
 """
@@ -27,7 +30,6 @@ from neocompute.core import volumes as cv
 from neocompute.core.workload import VolumeMount, Workload
 from neocompute.errors import UnsupportedCapabilityError
 from neocompute.providers.base import Provider, ProviderStore
-from neocompute.runtime import volumes as rv
 from neocompute.runtime.context import CONTEXT_FILE
 from neocompute.storage import Storage, open_storage
 
@@ -36,13 +38,19 @@ def new_call_id() -> str:
     return f"call-{_secrets.token_hex(8)}"
 
 
-def home_storage(config: Config) -> Storage | None:
-    return open_storage(config.storage, **config.storage_options) if config.storage else None
+def local_home_dir(config: Config) -> Path:
+    """The home when none is configured: a directory only local jobs can reach."""
+    return Path(config.state_dir) / "storage"
 
 
-def shared_storage(config: Config) -> Storage:
-    """The home storage, or a directory in the state dir that only local jobs can reach."""
-    return home_storage(config) or open_storage(str(Path(config.state_dir) / "storage"))
+def home_storage(config: Config) -> Storage:
+    """The home storage: ``Config.home``, or ``local_home_dir`` if it is not set."""
+    if config.home:
+        return open_storage(config.home, **config.storage_options)
+    return open_storage(str(local_home_dir(config)))
+
+
+HOME_HINT = "run `ncpt home s3://bucket/prefix` (or gs://..., hf://buckets/...)"
 
 
 def storage_reach(provider: Provider, storage: Storage) -> str | None:
@@ -50,12 +58,10 @@ def storage_reach(provider: Provider, storage: Storage) -> str | None:
     if provider.local_filesystem:
         return None
     if not storage.remote_accessible:
-        return f"storage {storage.url} is on this machine; set Config.home to hf://buckets/..., gs:// or s3://"
+        return f"needs a home its jobs can reach: {HOME_HINT}"
     reason = storage.reachable_from(provider.name)
     if reason is not None:
         return reason
-    if storage.remote_secrets() and not provider.capabilities().secrets:
-        return f"storage {storage.url} needs credentials and {provider.name!r} cannot receive secrets"
     return None
 
 
@@ -63,15 +69,9 @@ def _join(url: str, key: str) -> str:
     return f"{url.rstrip('/')}/{key}"
 
 
-def volume_keys(workload: Workload, config: Config) -> list[str]:
+def volume_keys(workload: Workload) -> list[str]:
     """Registry keys of what jobs of ``workload`` would like to find already on a provider."""
-    keys = []
-    for volume in workload.volumes:
-        if volume.key:
-            keys.append(volume.key)
-        elif not config.storage:
-            keys.append(f"w:{volume.name}")  # writable without a home: each provider has its own copy
-    return keys
+    return [volume.key for volume in workload.volumes if volume.key]
 
 
 class _Needs:
@@ -85,35 +85,19 @@ class _Needs:
 
 
 async def _ship_local(
-    volume: VolumeMount,
-    source: dict[str, Any],
-    provider: Provider,
-    store: ProviderStore | None,
-    home: Storage | None,
-    home_reason: str | None,
-    inputs: dict[str, bytes],
-    needs: _Needs,
+    volume: VolumeMount, source: dict[str, Any], store: ProviderStore | None, home: Storage, needs: _Needs
 ) -> dict[str, Any]:
+    """Upload local data once (it is named by its contents), to the provider's cache if this machine can
+    write there, else to the home."""
     path = Path(source.pop("path"))
     key = str(volume.key)
     if store is not None and store.client_url is not None:
         await asyncio.to_thread(cv.publish_local, path, store.client_url, store.client_options, key)
         source["from"] = {"url": _join(store.url, f"sources/{key}"), "options": store.options}
-    elif home is not None and home_reason is None:
-        await asyncio.to_thread(home._prepare)
+    else:
         await asyncio.to_thread(cv.publish_local, path, home.url, home.options, key)
         source["from"] = {"url": home.url_for(f"sources/{key}"), "options": home.remote_options()}
         needs.add(home.remote_secrets(), home.remote_requirements())
-    else:
-        data = await asyncio.to_thread(rv.pack_tree, path)
-        if len(data) > cv.INLINE_LIMIT:
-            raise UnsupportedCapabilityError(
-                f"{provider.name!r} cannot receive local data for volume {volume.name!r} "
-                f"({len(data) >> 20} MB packed): set Config.home so it can be shipped through it"
-            )
-        name = f"volume-{key[:16]}.tar.gz"
-        inputs[name] = data
-        source["inline"] = name
     return source
 
 
@@ -128,15 +112,15 @@ async def attach(
 ) -> Workload:
     """Return ``workload`` with ``context.json`` and whatever the job needs to reach its storage."""
     home = home_storage(config)
-    home_reason = "no home storage is set (Config.home)" if home is None else storage_reach(provider, home)
+    problem = storage_reach(provider, home)
+    if problem is not None:
+        raise UnsupportedCapabilityError(f"{provider.name!r} {problem}")
     store = await provider.store()
     needs = _Needs()
     inputs: dict[str, bytes] = {}
-    if home is not None and home_reason is None:
-        await asyncio.to_thread(home._prepare)  # e.g. create the bucket before the job writes to it
+    await asyncio.to_thread(home._prepare)  # e.g. create the bucket before the job writes to it
 
     def use_home() -> dict[str, Any]:
-        assert home is not None
         needs.add(home.remote_secrets(), home.remote_requirements())
         return home.remote_options()
 
@@ -149,20 +133,12 @@ async def attach(
     for volume in workload.volumes:
         entry: dict[str, Any] = {"name": volume.name, "target": volume.target}
         if volume.writable:
-            if home is not None and home_reason is None:
-                entry.update(kind="writable", url=home.url_for(f"volumes/{volume.name}"), options=use_home())
-            elif store is not None:
-                entry.update(kind="writable", url=_join(store.url, f"volumes/{volume.name}"), options=use_store())
-            else:
-                raise UnsupportedCapabilityError(
-                    f"{provider.name!r} cannot keep writable volume {volume.name!r}: {home_reason}, "
-                    "and it has no storage of its own"
-                )
+            entry.update(kind="writable", url=home.url_for(f"volumes/{volume.name}"), options=use_home())
         else:
             source = dict(volume.source or {})
             describe = source.pop("describe", None)
             if source["kind"] == "local":
-                source = await _ship_local(volume, source, provider, store, home, home_reason, inputs, needs)
+                source = await _ship_local(volume, source, store, home, needs)
             elif source["kind"] == "fn":
                 name = f"volume-{str(volume.key)[:16]}.pkl"
                 inputs[name] = volume.payload or b""
@@ -176,13 +152,7 @@ async def attach(
                 entry["store"] = {"url": store.url, "options": use_store(), "local": store.local}
         mounts.append(entry)
 
-    checkpoint = None
-    if home is not None and home_reason is None:
-        checkpoint = {"url": home.url_for(f"checkpoints/{call_id}"), "options": use_home()}
-    elif store is not None:
-        checkpoint = {"url": _join(store.url, f"checkpoints/{call_id}"), "options": use_store()}
-    if mounts or checkpoint:
-        needs.add({}, ["fsspec"])
+    checkpoint = {"url": home.url_for(f"checkpoints/{call_id}"), "options": use_home()}
 
     spec = {"call_id": call_id, "job_id": job_id, "attempt": attempt, "checkpoint": checkpoint, "volumes": mounts}
     update: dict[str, Any] = {
@@ -196,13 +166,6 @@ async def attach(
     return workload.model_copy(update=update)
 
 
-async def delete_checkpoints(config: Config, provider: Provider, call_id: str) -> None:
-    """Remove a finished call's checkpoints from wherever this machine can reach them."""
-    home = home_storage(config)
-    if home is not None and storage_reach(provider, home) is None:
-        await home.delete_prefix(f"checkpoints/{call_id}")
-        return
-    store = await provider.store()
-    if store is not None and store.client_url is not None:
-        fs, root = rv.fs_for(_join(store.client_url, f"checkpoints/{call_id}"), store.client_options)
-        await asyncio.to_thread(lambda: fs.rm(root, recursive=True) if fs.exists(root) else None)
+async def delete_checkpoints(config: Config, call_id: str) -> None:
+    """Remove a finished call's checkpoints from the home."""
+    await home_storage(config).delete_prefix(f"checkpoints/{call_id}")

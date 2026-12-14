@@ -14,7 +14,9 @@ def isolated_state(tmp_path, monkeypatch):
         "NEOCOMPUTE_PROVIDER",
         "NEOCOMPUTE_FREE_ONLY",
         "NEOCOMPUTE_STATE_DIR",
+        "NEOCOMPUTE_HOME",
         "NEOCOMPUTE_STORAGE",
+        "NEOCOMPUTE_SPOT",
         "NEOCOMPUTE_CONTEXT",
         "NEOCOMPUTE_PATH_MAP",
     ):
@@ -27,3 +29,17 @@ def isolated_state(tmp_path, monkeypatch):
     yield tmp_path / "state"
     context.reset()
     reset_config()
+
+
+@pytest.fixture
+def remote_home(tmp_path, monkeypatch):
+    """A home that fake "remote" providers (which really run on this machine) can reach.
+
+    Remote providers refuse to run without a home their jobs can reach, so every fake of one needs this.
+    """
+    from neocompute.storage.local import LocalStorage
+
+    monkeypatch.setattr(LocalStorage, "remote_accessible", True)
+    path = tmp_path / "home"
+    neocompute.configure(home=str(path))
+    return path

@@ -1,63 +1,76 @@
 # Providers
 
-A provider is somewhere neocompute can run a job. Each one describes its **offers** (hardware, price, which allowance it draws from) and its **capabilities** (GPU, custom images, volumes, secrets, cancel, logs, maximum timeout). The scheduler matches a job against both. If a job needs something a provider can't do, the provider is skipped, with the reason shown in `ncpt plan`. It never quietly does something different.
+A provider is somewhere neocompute can run a job. Each one describes its **offers** (hardware, price, which free credit it draws from) and its **capabilities** (GPU, custom images, volumes, secrets, cancel, logs, maximum timeout). The scheduler matches a job against both. If a job needs something a provider can't do, the provider is skipped, with the reason shown in `ncpt plan`. It never quietly does something different.
 
 ```bash
 ncpt providers          # usable here? if not, why
 ncpt providers --offers # plus hardware and prices
+ncpt home s3://b/nc     # set the home every remote provider needs
 ncpt login              # credentials for each provider
 ```
 
 ## Contents
 
+- [The contract](#the-contract)
 - [At a glance](#at-a-glance)
 - [How costs are decided](#how-costs-are-decided)
 - [Logging in](#logging-in)
 - [Home storage](#home-storage)
+- [Spot offers](#spot-offers)
 - Providers: [local](#local) · [ssh](#ssh) · [kaggle](#kaggle) · [modal](#modal) · [huggingface](#huggingface) · [lightning](#lightning) · [gcp](#gcp) · [colab](#colab) · [thunder](#thunder) · [runpod](#runpod) · [vast](#vast)
 - [Not yet supported](#not-yet-supported)
 - [Writing a provider](#writing-a-provider)
+
+## The contract
+
+The point of neocompute is that the same code behaves the same way wherever it runs. So every provider guarantees that:
+
+- **Custom images, code mounts, volumes, secrets, cancel and logs** all work. (Local is exempt from custom images in subprocess mode: it runs in your own environment.)
+- **Its jobs reach your [home](#home-storage).** Writable volumes and checkpoints always live there, so a job can fail over to any other provider and resume where it left off. A remote provider won't run a job without a home it can reach; `ncpt plan` says so.
+- **It passes the conformance suite** in `tests/contract.py`: results, logs, exceptions, writable volumes and checkpoints in the home, and cancellation. Every provider's fake runs it in the unit tests. `scripts/live_test.py` runs the same suite against real accounts.
+
+A provider's own storage (a Modal Volume, the SSH machine's disk, a RunPod network volume) is only a **cache** for source volumes. Nothing you'd lose by switching provider lives there.
 
 ## At a glance
 
 | | local | ssh | kaggle | modal | huggingface | lightning | gcp | colab | thunder | runpod | vast |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Free compute** | yes | yes (your machine) | CPU + ~30 GPU-h/week | $30/month credit | plan credits, if set | monthly credit, if set | trial credit | — | — | — | — |
-| **Cost tier** | free | free | free quota | credits | credits / paid | credits / paid | credits | paid (units, hard limit) | paid | paid | paid |
+| **Cost tier** | free | free | free | credits | credits / paid | credits / paid | credits | credits (units) | paid | paid | paid |
 | **GPUs** | local | the machine's (`nvidia-smi`) | 2× T4 | T4, L4, A10G, A100, L40S, H100, H200, B200, RTX PRO 6000 | HF flavors | T4, L4, L40S, A100, H100 | T4, L4, A100 | T4, L4, G4, A100, H100 | T4, A100, H100 | the live catalog | the live market |
 | **`Image.pip_install`** | Docker mode | yes (`uv`) | yes (needs internet) | yes | yes | yes | yes | yes | yes | yes | yes |
-| **Python version** | this interpreter (any in Docker) | any (`uv`) | fixed by Kaggle | any | any | any | any | any | any | any | any |
-| **Code mounts** | yes | yes (inlined) | yes (inlined) | yes | yes | yes | yes | yes | yes | yes | yes |
-| **Source volumes** | kept | kept | rebuilt | kept | kept | rebuilt | kept if home is `gs://` | rebuilt | rebuilt | kept with a network volume | kept with a volume |
-| **Writable volumes / checkpoints** | yes | yes (on the machine) | **no** | yes | yes | with a home | with a home | with a home | with a home | with a home | with a home |
-| **Secrets** | yes | yes | **no** | yes | yes | as env vars | as env vars | yes (uploaded) | yes | yes | yes |
-| **Cancel** | yes | yes | **no** | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Python version** | this interpreter (any in Docker) | any (`uv`) | any (yours if Kaggle's matches, else `uv`) | any | any | any | any | any | any | any | any |
+| **Code mounts** | yes | yes (inlined) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| **Source volumes** | cached | cached | rebuilt | cached | cached | rebuilt | cached if home is `gs://` | rebuilt | rebuilt | cached with a network volume | cached with a volume |
+| **Writable volumes / checkpoints** | in the home | in the home | in the home | in the home | in the home | in the home | in the home | in the home | in the home | in the home | in the home |
+| **Secrets** | yes | yes | yes (encrypted) | yes | yes | as env vars | as env vars | yes (uploaded) | yes | yes | yes |
+| **Cancel** | yes | yes | yes (via the home) | yes | yes | yes | yes | yes | yes | yes | yes |
 | **Logs** | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | **Max timeout** | none | none | 12 h | 24 h | none | none | 7 days | 24 h | none | none | none |
-| **Needs a home** | no | no | no | no | no | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** |
-| **Usage known from** | — | — | local tracking | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — | — | — |
+| **Needs a home** | no (a local directory) | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** | **yes** |
+| **Usage known from** | — | — | Kaggle (live) | Modal billing API | local tracking | local tracking | local tracking | Colab balance (live) | — | — | — |
+| **Spot offers** | — | — | — | — | — | yes | yes | — | — | yes | yes |
 | **Install** | built in | built in (`ssh`) | `[kaggle]` | `[modal]` | `[huggingface]` | `[lightning]` | `[gcp]` | Colab CLI | built in (`ssh`) | built in | built in |
 
-"Kept" means the provider has storage of its own: a source volume built there is reused by later jobs on that provider. "Rebuilt" means it's built again in every job.
+"Cached" means the provider has storage of its own: a source volume built there is reused by later jobs on that provider. "Rebuilt" means it's built again in every job.
 
 ## How costs are decided
 
 Every offer has a price per hour, or no price when it's unknown. Each offer falls into a tier:
 
-1. **free**: costs nothing (local).
-2. **free quota**: costs nothing, but uses an allowance (Kaggle GPU hours).
-3. **credits**: has a list price that a free credit covers (Modal's monthly credit, GCP trial credit, Lightning or HF plan credits).
-4. **paid**: costs money, or the price is unknown.
+1. **free**: costs nothing (your machines, Kaggle).
+2. **credits**: has a list price that a free credit covers (Modal's monthly credit, GCP trial credit, Lightning or HF plan credits, Colab units you already bought).
+3. **paid**: costs money, or the price is unknown.
 
 With `free_only = true` (the default):
 
 - **Paid offers never run, and unknown prices count as paid.** This applies even against a credit balance.
-- **An allowance must cover the job's full timeout**, not just its expected runtime. While a job runs, that amount is held in reserve. When the job ends, only the real runtime is charged.
+- **A credit must cover the job's full timeout**, not just its expected runtime. While a job runs, that amount is held in reserve. When the job ends, only the real runtime is charged.
 - **A credit that expires** (GCP trial) must also outlast the timeout.
 
-Colab is the exception: its allowance is *hard*. A job runs only if the compute unit balance covers it, even with `free_only` off, because Colab must never drop to the free tier mid-job (see [colab](#colab)).
+Two allowances can't be extended with money: Kaggle's weekly GPU hours and Colab's compute units. Their offers only take jobs whose full timeout fits in what's left, even with `free_only` off.
 
-Allowances that the provider doesn't report are tracked locally from the jobs neocompute ran. `ncpt quotas` shows them and says which numbers come from the provider and which from local tracking.
+Credits that the provider doesn't report are tracked locally from the jobs neocompute ran. `ncpt quotas` shows them and says which numbers come from the provider and which from local tracking.
 
 ## Logging in
 
@@ -81,23 +94,48 @@ Allowances that the provider doesn't report are tracked locally from the jobs ne
 
 ## Home storage
 
-Some providers can't hand files back to your machine directly, and writable data must be shared between providers. Both go through your **home**: storage you own, set as `home` in the config.
+Your **home** is one bucket you own. Every remote provider needs one its jobs can reach, so that anything that must outlive a job lives in a single place, whichever provider ran it:
+
+```bash
+ncpt home s3://my-bucket/neocompute     # sets `home` in ~/.neocompute/config.toml and checks it
+ncpt home                               # shows the home and which providers' jobs can reach it
+```
 
 ```toml
-home = "hf://buckets/me/neocompute"   # Hugging Face bucket
-# home = "s3://my-bucket/neocompute"  # any S3-compatible service (pip install 'neocompute[s3]')
-# home = "gs://my-bucket/neocompute"  # Google Cloud Storage; only gcp and local jobs can reach it
+home = "s3://my-bucket/neocompute"      # any S3-compatible service (pip install 'neocompute[s3]')
+# home = "hf://buckets/me/neocompute"   # Hugging Face bucket
+# home = "gs://my-bucket/neocompute"    # Google Cloud Storage; only gcp and local jobs can reach it
 ```
 
 The home holds:
 
 - writable volumes
 - checkpoints, so a failover to any provider can resume
-- job bundles for providers that fetch their files from storage (Lightning, GCP, Colab, Thunder, RunPod, Vast.ai)
+- local data for source volumes, shipped to remote jobs
+- job bundles for providers that fetch their files from storage (all but Modal and SSH)
 
-Its credentials go to a job only as a secret, or as environment variables on providers that have no secrets (stated below).
+Without a home, only local jobs run. Their home is `~/.neocompute/storage`, which remote jobs can't reach.
+
+Its credentials go to a job only as a secret, or as environment variables on providers that have no secrets (stated below). Use a key that can reach only this bucket.
 
 ---
+
+## Spot offers
+
+Four providers also sell machines they can take back at any time. Each shows up as a second offer with `spot/` in front of its name, used only by functions that allow it (see [Spot machines](lib.md#spot-machines)).
+
+| | Offer | Price |
+| --- | --- | --- |
+| `runpod` | `spot/secure/NVIDIA GeForce RTX 4090` | what neocompute bids: `spot_bid` (1.15) × the lowest winning bid |
+| `vast` | `spot/secure/RTX 4090` | the same, per machine |
+| `gcp` | `spot/t4` | the catalog's Spot price × `price_margin` |
+| `lightning` | `spot/T4` | the teamspace's interruptible price |
+
+- **Bids.** On RunPod and Vast.ai you pay what you bid, and a higher bid is taken back less often. Raise `spot_bid` if you keep losing machines.
+- **A lost container is deleted at once**, so a Vast.ai instance never resumes next to the attempt that replaced it.
+- **RunPod's REST API has no spot pods.** They're priced and created through its GraphQL API, as RunPod's own CLI does. If that fails, only on-demand offers are listed.
+- **Google Cloud quota.** Spot GPUs use `PREEMPTIBLE_…` quota once you've requested it, and your standard GPU quota until then.
+- **Modal** may also preempt jobs, but it restarts them by itself, and they resume from their checkpoint.
 
 ## local
 
@@ -108,7 +146,7 @@ Runs jobs on this machine.
 
 On Windows, mounts always go inside the job directory (a path like `/data` would otherwise land at `C:\data`), so use `nc.resolve_path` there too.
 
-A separate launcher process supervises each job. Status lives in files under the job directory, so `FunctionCall.from_id(...)` works from a new Python process. Source volume builds are kept in `<state_dir>/store`.
+A separate launcher process supervises each job. Status lives in files under the job directory, so `FunctionCall.from_id(...)` works from a new Python process. Source volume builds are cached in `<state_dir>/store`. Without a configured home, writable volumes and checkpoints live in `<state_dir>/storage`.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -125,7 +163,8 @@ Runs jobs on a machine of your own that you can reach over SSH: a home server, a
 - **Login**: `ncpt login ssh` asks for the address (`host`, `user@host`, `host:port` or an `~/.ssh/config` alias), the user and a password. Leave the password empty to use your SSH keys and agent. Or set `NEOCOMPUTE_SSH_HOST`, `NEOCOMPUTE_SSH_USER`, `NEOCOMPUTE_SSH_PORT`, `NEOCOMPUTE_SSH_PASSWORD` and `NEOCOMPUTE_SSH_KEY`.
 - **Passwords** reach `ssh` through `SSH_ASKPASS` in the environment, never on a command line or in a file. Password login needs OpenSSH 8.4 or later on a macOS or Linux client; on Windows use a key.
 - **The machine** needs a POSIX shell (Linux or macOS) and, the first time, internet access to install `uv`, which then installs the requested Python. Set `python` to use an interpreter that's already there instead.
-- **No home needed.** Each job is sent over SSH as one bootstrap script (runtime, inputs and code mounts inline) into `<workdir>/jobs/<job_id>/`, and its result is read back over SSH. Secrets go into a private file that the job deletes as it starts. Writable volumes, checkpoints and source volume builds live in `<workdir>/store` on the machine.
+- **Job files go over SSH.** Each job is sent as one bootstrap script (runtime, inputs and code mounts inline) into `<workdir>/jobs/<job_id>/`, and its result is read back over SSH. Secrets go into a private file that the job deletes as it starts. Source volume builds are cached in `<workdir>/store` on the machine.
+- **Needs a home**, like every remote provider: writable volumes and checkpoints live there, so a job can fail over between your machine and a cloud provider.
 - **Offers** come from the machine: CPU count, memory and any GPUs `nvidia-smi` lists. CPU and memory are the whole machine's and are not reserved, so keep `max_concurrency` low on a shared box.
 - **Timeouts** use `timeout` where the machine has it (Linux). Otherwise the client stops the job once it's two minutes past its timeout.
 
@@ -148,29 +187,32 @@ host = "me@192.168.1.20"
 
 ## kaggle
 
-Free CPU sessions and a weekly GPU allowance (about 30 hours on 2× T4). Each job becomes a private script kernel, `neocompute-<job_id>`, with everything inlined: payload, runtime and code mounts. The result comes back as kernel output.
+Free CPU sessions and a weekly GPU allowance (about 30 hours, on 2× T4). Each job becomes a private script kernel, `neocompute-<job_id>`, which fetches the job from your home and writes the result back there.
 
-**Limits**
-- **Python is fixed by Kaggle.** Pickled functions need the same minor version on both sides, so `python_version` (default `"3.12"`) must match yours, or the job is rejected before it's pushed.
-- **No cancel.** Kaggle's API cancels by session id, and a push doesn't return one. `ncpt cleanup` deletes the kernel.
-- **No secrets**, so there's no way to give a job storage credentials. Writable volumes and checkpoints are off on Kaggle. Source volumes work, and are rebuilt each job.
-- **The GPU allowance isn't in the API.** neocompute counts its own jobs over a rolling 7 days, which never undercounts against Kaggle's weekly reset. Lower `gpu_hours_per_week` if you also use Kaggle GPUs by hand.
-- **Kernels queue.** Time a kernel spends waiting in Kaggle's queue isn't counted as GPU hours, cost or allowance: usage starts when Kaggle reports it running, or, if it finished between two checks, from the last timestamp in its log. Queued jobs still hold a reservation for their full timeout, so a batch can't overrun the allowance.
-- Installing packages needs internet access, which Kaggle gives only to phone-verified accounts.
-- The generated script is capped at 1 MB, so large arguments or code mounts are rejected.
+**How a kernel reaches your bucket.** Kaggle's own secrets can only be attached by hand in its web page, so the bucket's credentials travel in two halves that are useless apart:
+
+- the credentials (and your job's environment), **encrypted**, in the private kernel's source;
+- the key to decrypt them, in a private dataset, `neocompute-key-…`, that neocompute creates once per machine and attaches to its kernels.
+
+A kernel or a dataset made public by mistake gives nothing away on its own. Someone signed in to your Kaggle account can read both, as they could any secret there. So use a key that reaches only this bucket. To cut off every old kernel, delete the dataset; the next job makes a new key.
+
+**Good to know**
+- **GPU hours** are read from Kaggle. A GPU job runs only if its full timeout fits in the hours left this week.
+- **Python**: when yours is the version Kaggle runs, jobs use Kaggle's environment, with PyTorch and the rest already installed. Otherwise `uv` sets up your version in the kernel.
+- **Cancel** goes through your home: the job checks for the request every 10 seconds. A kernel still in Kaggle's queue stops when it starts. `ncpt cleanup` deletes kernels.
+- **Kernels queue.** Waiting isn't counted as GPU hours or run time.
+- **Needs a phone-verified account**, because Kaggle gives only those internet access.
+
+**Needs a home** (`s3://` or `hf://buckets/`).
 
 **Login**: `ncpt login kaggle`, then paste a token from <https://www.kaggle.com/settings/api>.
 
 | Option | Default |
 | --- | --- |
-| `python_version` | `"3.12"` |
-| `gpu_hours_per_week` | `30` |
 | `max_concurrency` | `2` |
-| `enable_internet` | `true` |
 | `accelerator` | `"NvidiaTeslaT4"` |
 | `gpu_count` | `2` |
 | `max_session_hours` | `12` |
-| `max_script_bytes` | `1000000` |
 
 ## modal
 
@@ -183,7 +225,7 @@ Serverless containers with a wide range of GPUs. For each distinct environment (
 - If anything was billed this month, the credit is treated as used up.
 - Modal reports how much credit covered this month's bill, not how much is left. With credit beyond the plan's (a grant or promo), set `monthly_credits_usd` to it so `free_only` can use it.
 
-**Storage**: source volume builds are kept in a Modal Volume named `neocompute-store`. Without a home, writable volumes and checkpoints live there too.
+**Storage**: source volume builds are cached in a Modal Volume named `neocompute-store`. **Needs a home** for writable volumes and checkpoints.
 
 GPUs: T4, L4, A10G, A100-40GB, A100-80GB, L40S, H100, H200, B200 and RTX-PRO-6000, 1 to 8 per container (A10G up to 4).
 
@@ -200,7 +242,7 @@ GPUs: T4, L4, A10G, A100-40GB, A100-80GB, L40S, H100, H200, B200 and RTX-PRO-600
 
 Hugging Face Jobs run `python:<version>` on a chosen hardware flavor, billed per minute. There's no free tier: the Hub needs a positive credit balance. The monthly compute credits of PRO, Team and Enterprise plans count toward it. Set `monthly_credits_usd` to your plan's credit so jobs can run under `free_only`. Without it, every offer is paid. The balance isn't reported by the Hub, so it's tracked locally.
 
-Job files go through your home if it's reachable, otherwise through a private bucket, `<namespace>/neocompute`. That bucket also keeps source volume builds, under `store/`. Your HF token reaches the job as an encrypted job secret.
+**Needs a home.** Job files, writable volumes and checkpoints go through it. Source volume builds are cached in a private bucket, `<namespace>/neocompute`, under `store/`. Your HF token reaches the job as an encrypted job secret.
 
 **Login**: `ncpt login huggingface`, then paste a token from <https://huggingface.co/settings/tokens>. Use a write token, because it creates the bucket and jobs.
 
@@ -231,7 +273,6 @@ Lightning AI Jobs on CPU, T4, L4, L40S, A100 or H100 machines. Prices come from 
 | `teamspace` | your default | `owner/name` |
 | `monthly_credits_usd` | `0` | |
 | `machines` | `CPU, T4, L4, L40S, A100, H100` | |
-| `interruptible` | `false` | cheaper, may be preempted |
 | `max_concurrency` | `4` | |
 
 ## gcp
@@ -274,7 +315,6 @@ region = "us-central1"
 credit_usd = 287.40            # from Billing → Credits
 credit_as_of = "2026-12-03"
 credit_expires = "2027-02-28"
-# spot = true                  # cheaper, may be preempted (then retried elsewhere)
 ```
 
 | Option | Default |
@@ -283,8 +323,7 @@ credit_expires = "2027-02-28"
 | `region` | `"us-central1"` |
 | `credit_usd`, `credit_as_of`, `credit_expires` | unset (all three needed) |
 | `machines` | all |
-| `spot` | `false` |
-| `prices` | catalog (machine → USD/hour replaces it) |
+| `prices` | catalog (machine → USD/hour replaces it; `"spot/t4"` for a Spot price) |
 | `price_margin` | `1.15` |
 | `boot_disk_gb` | `50` |
 | `service_account` | Compute default |
@@ -334,7 +373,7 @@ Thunder Compute rents GPU VMs (`t4`, `a100`, `a100xl`, `h100`) by the hour. It h
 2. It starts the bootstrap over SSH (`uv` installs the requested Python) and polls for the exit code.
 3. It **deletes the instance** when the job ends, on cancel and on cleanup.
 
-Billing runs while the instance exists. If no client was watching when the job ended, the instance shuts itself down, which stops compute but may still bill storage until `ncpt cleanup` deletes it.
+Billing runs while the instance exists. Something has to be watching for the first minutes, until the job has started: use `.get()`, or [a detached run](lib.md#detached-runs). If no client was watching when the job ended, the instance shuts itself down, which stops compute but may still bill storage until `ncpt cleanup` deletes it.
 
 **Paid only.** Thunder has no price API, so set `prices` yourself. Without them the cost is unknown, and offers are rejected even with `free_only` off, unless `allow_unknown_prices` is set.
 
@@ -400,7 +439,7 @@ clouds = ["secure", "community"]
 
 - The volume is `volume_gb` in size, 50 GB by default. RunPod bills it per GB-month while it exists (about $0.07/GB-month at the time of writing).
 - To use a volume you already have, also set `volume_id`.
-- It's mounted at `/neocompute-store` in every pod and becomes RunPod's own store. Source volumes are built there once and kept. Writable volumes and checkpoints live there when you have no home.
+- It's mounted at `/neocompute-store` in every pod and becomes RunPod's own store. Source volumes are built there once and cached.
 
 A network volume lives in one datacenter and only works in Secure Cloud. With one set:
 
@@ -426,6 +465,7 @@ Delete the volume in the RunPod console when you no longer want it. neocompute n
 | `gpus` | all (RunPod GPU type ids, e.g. `["NVIDIA GeForce RTX 4090"]`) |
 | `image` | `"python:{python}-slim"` (`{python}` is your Python version) |
 | `disk_gb` | `40` |
+| `spot_bid` | `1.15` (times the lowest winning bid) |
 | `max_concurrency` | `2` |
 | `volume_datacenter` | none: no network volume |
 | `volume_id` | none: create one named `neocompute` |
@@ -476,6 +516,7 @@ min_reliability = 0.95
 | `min_reliability` | `0.95` |
 | `image` | `"python:{python}-slim"` |
 | `disk_gb` | `40` |
+| `spot_bid` | `1.15` (times the machine's minimum bid) |
 | `max_concurrency` | `2` |
 | `volume_gb` | none: no volume |
 | `volume_id` | none |
@@ -503,7 +544,11 @@ register_provider("mycloud", "mypackage.mycloud:MyCloudProvider")
 
 **Required**: `capabilities`, `offers`, `submit`, `status`, `logs`, `fetch_outputs`, `cancel` and `cleanup`.
 
-**Optional**: `availability` (why it can't be used here), `quota_policies`, `live_usage`, and `store` (the provider's own storage, for kept volumes).
+**Optional**: `availability` (why it can't be used here), `quota_policies`, `live_usage`, and `store` (the provider's own storage, a cache for source volumes).
+
+**Then** let its jobs reach the home (through secrets, or the machine's own identity as on GCP) and run the conformance suite: register a fake of it in a test and call `contract.check("mycloud")` (see `tests/test_rented.py`).
+
+**Spot offers** are optional. Name them `spot/<the on-demand name>`, set `spot=True` on the offer and in `Capabilities`, report a machine that was taken back as `FailureKind.PREEMPTED`, and run `contract.check_spot("mycloud", preempt)`.
 
 **Rules**
 - A provider must find a job again from its `JobHandle` alone, in a new process.
@@ -511,4 +556,4 @@ register_provider("mycloud", "mypackage.mycloud:MyCloudProvider")
 - Report failures as infrastructure failures (eligible for failover) only when the user's code didn't cause them.
 - Never start something that costs money unless an offer with a known price was chosen for it.
 
-Remote providers usually upload `bundle.job_files(workload)` to storage and run the script from `bootstrap.render(...)`. The Hugging Face adapter is the shortest example.
+Remote providers subclass `neocompute.providers._remote.HomeProvider`, which moves job files and results through the home, or `MachineProvider` if there's only a machine to rent and delete. What's left to write is `start`, `stop`, `release`, `status` and `logs`. The Hugging Face adapter is the shortest example.
