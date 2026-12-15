@@ -16,6 +16,8 @@ class Storage:
     """
 
     remote_accessible: bool = True
+    owner: str | None = None
+    """The provider this storage belongs to (its jobs reach it fastest), if any."""
 
     def __init__(self, url: str, **options: Any) -> None:
         self.url = url.rstrip("/")
@@ -53,6 +55,10 @@ class Storage:
     def remote_secrets(self) -> dict[str, str]:
         """Credentials for the worker, passed through the provider's secret mechanism."""
         return {}
+
+    def remote_secrets_for(self, provider: str) -> dict[str, str]:
+        """``remote_secrets`` for jobs on ``provider`` (its own jobs may need none)."""
+        return self.remote_secrets()
 
     def reachable_from(self, provider: str) -> str | None:
         """``None`` if jobs on ``provider`` can use this storage, else why not."""

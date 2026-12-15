@@ -22,8 +22,8 @@ def local_path(url: str) -> str:
 
 
 def open_storage(url: str, **options: Any) -> Storage:
-    """Pick a backend from the URL scheme: a plain path, ``file://``, ``s3://``, ``gs://``, ``hf://buckets/...``
-    or any fsspec URL."""
+    """Pick a backend from the URL scheme: a plain path, ``file://``, ``s3://``, ``gs://``, ``hf://buckets/...``,
+    ``modal://<volume>`` or any fsspec URL."""
     if "://" not in url or url.startswith("file://"):
         from neocompute.storage.local import LocalStorage
 
@@ -36,6 +36,10 @@ def open_storage(url: str, **options: Any) -> Storage:
         from neocompute.storage.gcs import GCSStorage
 
         return GCSStorage(url, **options)
+    if url.startswith("modal://"):
+        from neocompute.storage.modal import ModalStorage
+
+        return ModalStorage(url, **options)
     if url.startswith("hf://"):
         from neocompute.storage.huggingface import HuggingFaceStorage
 

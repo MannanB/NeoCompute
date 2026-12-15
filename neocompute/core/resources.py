@@ -37,6 +37,17 @@ class GPU(BaseModel):
             return cls(type=name.strip() or None, count=int(count) if count else 1)
         raise TypeError(f"Cannot interpret {value!r} as a GPU requirement")
 
+    @classmethod
+    def choices(cls, value: Any) -> tuple[GPU, ...]:
+        """Like ``coerce``, but a list gives GPUs in order of preference: ``["H100", "A100-80GB:2"]``."""
+        if isinstance(value, (list, tuple)):
+            found = tuple(g for g in (cls.coerce(v) for v in value) if g is not None)
+            if not found:
+                raise ValueError("An empty GPU list: give at least one GPU, or None for no GPU")
+            return found
+        gpu = cls.coerce(value)
+        return (gpu,) if gpu is not None else ()
+
 
 class ResourceSpec(BaseModel):
     """What a workload needs. ``None`` means no requirement."""
@@ -44,8 +55,15 @@ class ResourceSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     gpu: GPU | None = None
+    gpu_fallbacks: tuple[GPU, ...] = ()
+    """GPUs to accept when ``gpu`` can't be had, in order of preference. Within a tier (free, credits,
+    paid) an offer for an earlier choice ranks first."""
     cpu: float | None = Field(default=None, gt=0)
     memory_gb: float | None = Field(default=None, gt=0)
+    cpu_limit: float | None = Field(default=None, gt=0)
+    """Most CPU cores the job may use, where the provider enforces limits. ``cpu`` is what it is placed by."""
+    memory_limit_gb: float | None = Field(default=None, gt=0)
+    """Most memory the job may use, where the provider enforces limits. ``memory_gb`` is what it is placed by."""
     timeout: int = Field(default=DEFAULT_TIMEOUT, gt=0)
     """Seconds of wall-clock time before the job is stopped. Each attempt gets all of it."""
     spot: bool | Literal["only"] | None = None
@@ -200,6 +218,17 @@ class ComputeOffer(BaseModel):
     def satisfies(self, spec: ResourceSpec) -> bool:
         return not self.mismatches(spec)
 
+    def fit(self, spec: ResourceSpec) -> tuple[int, list[str]]:
+        """Which GPU choice of ``spec`` this offer meets (0 = ``gpu``, 1 = the first fallback, ...), and why
+        not if none: then the index is -1 and the reasons are those for ``gpu``."""
+        first = self.mismatches(spec)
+        if not first or not spec.gpu_fallbacks:
+            return (0 if not first else -1), first
+        for index, gpu in enumerate(spec.gpu_fallbacks, 1):
+            if not self.mismatches(spec.model_copy(update={"gpu": gpu, "gpu_fallbacks": ()})):
+                return index, []
+        return -1, first
+
 
 class Capabilities(BaseModel):
     """What a provider supports. The first group is the provider contract (``neocompute.providers.base``),
@@ -214,6 +243,11 @@ class Capabilities(BaseModel):
     secrets: bool = True
     cancellation: bool = True
     logs: bool = True
+    system_packages: bool = True
+    """Can run ``apt_install`` and ``run_commands`` (the job has root, or sudo)."""
+
+    registry_images: bool = False
+    """Can start from a container image of your choice (``Image.from_registry``)."""
 
     gpu: bool = False
     spot: bool = False

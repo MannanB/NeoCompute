@@ -21,6 +21,7 @@ ncpt [--state-dir PATH] [--provider NAME] COMMAND [ARGS]
 - [Logging in](#logging-in): `login`
 - [At a glance](#at-a-glance): `overview`, `spend`
 - [Jobs](#jobs): `run`, `jobs`, `status`, `logs`, `result`, `cancel`, `cleanup`
+- [Apps](#apps): `deploy`, `serve`, `apps`, `secret`, `schedule`
 - [Providers, prices and credits](#providers-prices-and-credits): `providers`, `prices`, `quotas`, `plan`
 - [Volumes](#volumes): `volumes list`, `ls`, `upload`, `download`, `rm`, `delete`
 - [Dashboard](#dashboard): `dashboard`
@@ -132,9 +133,16 @@ Figures are run time × hourly price from the history on this machine: start-up 
 
 ## Jobs
 
-### `ncpt run SCRIPT [ARGS...]`
+### `ncpt run SCRIPT [ARGS...]` / `ncpt run FILE::NAME [--param VALUE ...]`
 
-Runs a script here, like `python SCRIPT`. With `--detach`, runs it on a small machine that stays on, so you can close this one ([how it works](lib.md#detached-runs)). Options go before the script's name.
+`ncpt run FILE::NAME` calls one thing in a file, with keyword arguments from `--param value` options (typed by the function's annotations; `bool` parameters are `--flag` / `--no-flag`). The file is imported, so its `if __name__ == "__main__"` block doesn't run. A function or method runs remotely, with its output shown as it runs (a generator's items are printed as they come); a `@app.local_entrypoint` or plain function runs here.
+
+```bash
+ncpt run train.py::train --lr 3e-4 --epochs 2
+ncpt run models.py::Model.generate --prompt "Hi"
+```
+
+`ncpt run SCRIPT` runs a script here, like `python SCRIPT`, showing remote output. If the script defines a `@app.local_entrypoint()` that its own code doesn't call, that is called afterwards, with the arguments as `--param value` options. With `--detach`, runs it on a small machine that stays on, so you can close this one ([how it works](lib.md#detached-runs)). Options go before the script's name.
 
 ```bash
 ncpt run --detach sweep.py --lr 3e-4
@@ -193,6 +201,43 @@ Releases provider resources held by finished jobs: job files, remote bundles, Ka
 
 Run it after jobs that ended while no client was watching. A Thunder instance, RunPod pod, Vast.ai instance or Colab runtime keeps billing until it's deleted.
 
+## Apps
+
+### `ncpt deploy FILE [--name NAME] [--app APP]`
+
+Publishes the file's apps to your home so any machine with the same home can call them (`nc.Function.from_name(app, function)`). It also starts `min_containers` warm containers and web endpoints and records schedules. See [Deploying](lib.md#deploying).
+
+### `ncpt serve FILE[::NAME]`
+
+Starts a web endpoint (`@app.web_server` / `@app.asgi_app`), prints its public address, and stops it on Ctrl+C. See [Web endpoints](lib.md#web-endpoints-and-tunnels).
+
+### `ncpt apps [--json]`, `ncpt apps stop NAME`
+
+Lists deployed apps; `stop` stops one's endpoints and warm containers and removes it.
+
+### `ncpt secret create NAME KEY=VALUE... | list | delete NAME`
+
+```bash
+ncpt secret create openai OPENAI_API_KEY=sk-...
+ncpt secret create hf HF_TOKEN                 # the value of $HF_TOKEN
+ncpt secret create app --from-dotenv .env --force
+ncpt secret list                               # names and keys, never values
+```
+
+Named secrets for `nc.Secret.from_name`, kept in `<state_dir>/secrets.json` (readable only by you). A `KEY=VALUE` on the command line ends up in your shell history; `KEY` alone or `--from-dotenv` avoids that.
+
+### `ncpt schedule list | tick | run | install | uninstall`
+
+```bash
+ncpt schedule list                # scheduled functions of deployed apps, and their next runs
+ncpt schedule install             # tick every minute from your crontab (--print shows the line only)
+ncpt schedule run [--interval 30] # keep ticking here
+ncpt schedule run --detach        # ... on a machine that stays on (see run --detach), for --timeout
+ncpt schedule tick                # start whatever is due, once
+```
+
+See [Schedules](lib.md#schedules).
+
 ## Providers, prices and credits
 
 ### `ncpt providers [--offers] [--json]`
@@ -245,10 +290,10 @@ ncpt plan --gpu A100 --spot yes      # with spot offers in the ranking
 
 ## Volumes
 
-These commands manage **writable** volumes, which live in your home. See [volumes in the library docs](lib.md#volumes).
+These commands manage **writable** volumes. They live in your home, or in a provider's storage with `--on modal`, `--on huggingface` or `--on <url>` (the default is `volumes_on`). See [volumes in the library docs](lib.md#volumes).
 
 ```bash
-ncpt volumes list [--json]             # name, files, size, last change
+ncpt volumes list [--on WHERE] [--json] # name, files, size, last change (every command takes --on)
 ncpt volumes ls NAME [PATH]            # files, optionally under PATH
 ncpt volumes upload NAME SRC [PATH]    # add a file or directory at PATH (replaces same-named files)
 ncpt volumes download NAME DEST [PATH] # copy the volume, or PATH in it, into DEST

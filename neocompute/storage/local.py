@@ -10,6 +10,7 @@ from neocompute.storage.base import Storage
 
 class LocalStorage(Storage):
     remote_accessible = False
+    owner = "local"
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
         root = Path(path).expanduser().absolute()

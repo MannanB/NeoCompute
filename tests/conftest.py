@@ -19,6 +19,8 @@ def isolated_state(tmp_path, monkeypatch):
         "NEOCOMPUTE_SPOT",
         "NEOCOMPUTE_CONTEXT",
         "NEOCOMPUTE_PATH_MAP",
+        "NEOCOMPUTE_CLIENT_CONFIG",
+        "NEOCOMPUTE_TUNNEL_COMMAND",
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("NEOCOMPUTE_CONFIG", str(tmp_path / "no-config.toml"))  # never the user's real file

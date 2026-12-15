@@ -53,6 +53,16 @@ class JobContext:
         self.checkpoint_options: dict[str, Any] = checkpoint.get("options", {})
         self.volumes: dict[str, _volumes.MountedVolume] = {}
         self.checkpointed = False
+        home = spec.get("home") or {}
+        self.home_url: str | None = home.get("url")
+        self.home_options: dict[str, Any] = home.get("options", {})
+        self.function: str = spec.get("function", "")
+
+    def home(self) -> tuple[Any, str]:
+        """The home's filesystem and root path, from inside the job."""
+        if not self.home_url:
+            raise RuntimeError("This job was not given a home")
+        return _volumes.fs_for(self.home_url, self.home_options)
 
     def mount_volumes(self, job_dir: Path, fallback_root: Path) -> dict[str, str]:
         """Mount every volume. Returns target -> local path for targets placed elsewhere."""
@@ -153,3 +163,20 @@ def current() -> JobContext | None:
 def reset() -> None:
     global _current
     _current = None
+
+
+def is_local() -> bool:
+    """``False`` inside a neocompute job, ``True`` everywhere else."""
+    return current() is None
+
+
+def current_function_call_id() -> str | None:
+    """The call id of the job running this code (it stays the same across retries and failover)."""
+    ctx = current()
+    return ctx.call_id if ctx is not None else None
+
+
+def current_input_id() -> str | None:
+    """The job id of the attempt running this code."""
+    ctx = current()
+    return ctx.job_id if ctx is not None else None

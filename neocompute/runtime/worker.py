@@ -40,6 +40,8 @@ and its backend for ``--job-url``).
 from __future__ import annotations
 
 import argparse
+import asyncio
+import inspect
 import io
 import json
 import os
@@ -54,7 +56,7 @@ import traceback
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from neocompute.runtime import context, interrupt, serialization, volumes
+from neocompute.runtime import context, interrupt, serialization, stream, volumes
 from neocompute.runtime.paths import ENV_PATH_MAP
 
 PAYLOAD_FILE = "payload.pkl"
@@ -67,6 +69,12 @@ CANCEL_FILE = "cancel"
 ENV_WATCH_CANCEL = "NEOCOMPUTE_WATCH_CANCEL"
 CANCEL_POLL_SECONDS, CANCEL_GRACE = 10.0, 30.0
 FS_DIR = "fs"
+ENV_STREAM = "NEOCOMPUTE_STREAM"
+"""Set for ``remote_gen`` calls: the items a generator yields go to the home as they come."""
+
+
+async def _await(value: Any) -> Any:
+    return await value
 
 
 def _failure(stage: str, exc: BaseException) -> dict[str, Any]:
@@ -147,6 +155,8 @@ def prepare(job_dir: Path) -> None:
         target, dest = _extract_mount(job_dir, mount)
         if dest != Path(target):
             path_map[target] = str(dest)
+        if mount.get("python_path") and str(dest.parent) not in sys.path:
+            sys.path.insert(0, str(dest.parent))
     ctx = context.load(job_dir)
     if ctx is not None:
         path_map.update(ctx.mount_volumes(job_dir, job_dir / FS_DIR))
@@ -155,6 +165,17 @@ def prepare(job_dir: Path) -> None:
     for entry in manifest.get("python_path", []):
         if entry not in sys.path:
             sys.path.insert(0, entry)
+    workdir = manifest.get("workdir")
+    if workdir:
+        place = Path(path_map.get(workdir, workdir))
+        try:
+            place.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            place = job_dir / FS_DIR / PurePosixPath(workdir).relative_to("/")
+            place.mkdir(parents=True, exist_ok=True)
+            path_map[workdir] = str(place)
+            os.environ[ENV_PATH_MAP] = json.dumps(path_map)
+        os.chdir(place)
 
 
 def run(job_dir: Path) -> int:
@@ -171,6 +192,12 @@ def _run(job_dir: Path, result_path: Path) -> int:
         fn, args, kwargs = serialization.loads_call((job_dir / PAYLOAD_FILE).read_bytes())
         stage = "execute"
         value = fn(*args, **kwargs)
+        if inspect.isawaitable(value):
+            value = asyncio.run(_await(value))
+        if inspect.isgenerator(value) or inspect.isasyncgen(value):
+            if not os.environ.get(ENV_STREAM):
+                raise TypeError("The function returned a generator: call it with remote_gen()")
+            value = stream.publish(value, context.current())
         interrupt.disarm()
     except BaseException as exc:  # includes SystemExit raised by user code
         interrupt.disarm()

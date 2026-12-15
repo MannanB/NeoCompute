@@ -216,6 +216,7 @@ class SshProvider(Provider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,  # if the machine has one; offers say
+            system_packages=False,  # your own machine: neocompute doesn't apt-get on it
             max_concurrency=self.max_concurrency,
             notes=(f"Runs on {self.target.label}; CPU and memory are the whole machine's, not reserved.",),
         )
@@ -297,6 +298,7 @@ class SshProvider(Provider):
             files=bundle.job_files(workload),
             work_dir=f"{job_dir}/work",
             output_dir=f"{job_dir}/out",
+            setup=bundle.setup_spec(workload),
         )
         env = {"PYTHONUNBUFFERED": "1", **workload.env, **workload.secrets}
         env_file = "".join(f"{k}={shlex.quote(v)}\n" for k, v in env.items())

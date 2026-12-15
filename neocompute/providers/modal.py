@@ -40,6 +40,7 @@ from neocompute.providers.base import Provider, ProviderStore
 
 if TYPE_CHECKING:
     from neocompute.config import Config
+    from neocompute.storage import Storage
 
 MAX_TIMEOUT = 24 * 3600
 QUOTA_NAME = "modal_credits"
@@ -63,6 +64,7 @@ _USAGE_TTL = 300.0
 
 STORE_VOLUME = "neocompute-store"
 STORE_PATH = "/neocompute-store"
+VOLUMES_VOLUME = "neocompute-volumes"
 
 
 def _status_json(status: JobStatus) -> str:
@@ -112,6 +114,7 @@ class ModalProvider(Provider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,
+            registry_images=True,
             max_timeout=MAX_TIMEOUT,
             max_concurrency=self.max_concurrency,
         )
@@ -119,6 +122,13 @@ class ModalProvider(Provider):
     async def store(self) -> ProviderStore:
         """A Modal Volume (v2) mounted in every neocompute function; reachable only from jobs."""
         return ProviderStore(url=STORE_PATH, local=True)
+
+    def volume_storage(self) -> Storage:
+        """The Modal Volume ``neocompute-volumes``, through Modal's API."""
+        from neocompute.storage.modal import ModalStorage
+
+        options = {"environment_name": self.environment} if self.environment else {}
+        return ModalStorage(f"modal://{VOLUMES_VOLUME}", **options)
 
     async def _billing_rates(self) -> dict[str, float]:
         if self._rates is None or time.monotonic() - self._rates[0] > _RATES_TTL:
@@ -207,6 +217,8 @@ class ModalProvider(Provider):
             "gpu": offer.name if offer.gpu else None,
             "cpu": res.cpu,
             "memory": res.memory_gb,
+            "limits": [res.cpu_limit, res.memory_limit_gb],
+            "image": [workload.image.base_image, workload.image.apt_packages, workload.image.commands, workload.image.use_uv],
             "timeout": res.timeout,
             "secrets": hashlib.sha256(json.dumps(sorted(workload.secrets.items())).encode()).hexdigest(),
             "runtime": bundle.runtime_digest(),
@@ -237,33 +249,50 @@ class ModalProvider(Provider):
                 self._functions[name] = fn
         return self._functions[name]
 
+    @staticmethod
+    def _image(workload: Workload) -> Any:
+        """The Modal image for ``workload``: built once by Modal and cached."""
+        import modal
+
+        spec = workload.image
+        if spec.base_image:
+            image = modal.Image.from_registry(spec.base_image, add_python=spec.python_version)
+        else:
+            image = modal.Image.debian_slim(python_version=spec.python_version)
+        if spec.apt_packages:
+            image = image.apt_install(*spec.apt_packages)
+        if spec.commands:
+            image = image.run_commands(*spec.commands)
+        install = image.uv_pip_install if spec.use_uv else image.pip_install
+        return install(*bundle.requirements(workload)).add_local_python_source("neocompute")
+
+    def _function_options(self, workload: Workload, offer: ComputeOffer) -> dict[str, Any]:
+        import modal
+
+        res = workload.resources
+        if res.memory_limit_gb:
+            memory: Any = (int((res.memory_gb or 0.125) * 1024), int(res.memory_limit_gb * 1024))
+        else:
+            memory = int(res.memory_gb * 1024) if res.memory_gb else None
+        return {
+            "image": self._image(workload),
+            "gpu": offer.name if offer.gpu else None,
+            "cpu": (res.cpu or 0.125, res.cpu_limit) if res.cpu_limit else res.cpu,
+            "memory": memory,
+            "timeout": res.timeout,
+            "secrets": [modal.Secret.from_dict(workload.secrets)] if workload.secrets else [],
+            "volumes": {
+                STORE_PATH: modal.Volume.from_name(STORE_VOLUME, create_if_missing=True, version=2, environment_name=self.environment)
+            },
+        }
+
     async def _deploy(self, name: str, workload: Workload, offer: ComputeOffer) -> Any:
         import modal
 
         from neocompute.runtime import modal_entry
 
-        res = workload.resources
-        image = (
-            modal.Image.debian_slim(python_version=workload.image.python_version)
-            .pip_install(*bundle.requirements(workload))
-            .add_local_python_source("neocompute")
-        )
         app = modal.App(name)
-        app.function(
-            image=image,
-            gpu=offer.name if offer.gpu else None,
-            cpu=res.cpu,
-            memory=int(res.memory_gb * 1024) if res.memory_gb else None,
-            timeout=res.timeout,
-            secrets=[modal.Secret.from_dict(workload.secrets)] if workload.secrets else [],
-            volumes={
-                STORE_PATH: modal.Volume.from_name(
-                    STORE_VOLUME, create_if_missing=True, version=2, environment_name=self.environment
-                )
-            },
-            serialized=True,
-            name="run",
-        )(modal_entry.run)
+        app.function(**self._function_options(workload, offer), serialized=True, name="run")(modal_entry.run)
         await app.deploy.aio(name=name, environment_name=self.environment)
         fn = modal.Function.from_name(name, "run", environment_name=self.environment)
         await fn.hydrate.aio()

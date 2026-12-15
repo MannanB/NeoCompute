@@ -247,6 +247,7 @@ class RentedGpuProvider(MachineProvider):
         return Capabilities(
             gpu=True,
             spot=True,
+            registry_images=True,
             max_concurrency=self.max_concurrency,
             notes=(
                 "Paid per hour while the container exists; deleted when the job ends.",
@@ -300,7 +301,7 @@ class RentedGpuProvider(MachineProvider):
             timeout=workload.resources.timeout,
             destroy=self.destroy_hook,
         )
-        image = self.image.replace("{python}", ".".join(shipment.python_version.split(".")[:2]))
+        image = workload.image.base_image or self.image.replace("{python}", ".".join(shipment.python_version.split(".")[:2]))
         ident, hourly = self.launch(workload, job_id, offer, image, ["python", "-c", wrapper])
         self._write_state(job_id, created_at=time.time())
         return ident, {"offer": offer.name, "cloud": offer.cloud, "hourly_usd": hourly}

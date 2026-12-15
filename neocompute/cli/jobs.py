@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import sys
 import time
 from datetime import timedelta
@@ -90,8 +88,8 @@ def _seconds(text: str) -> int:
 
 @app.command(context_settings={"allow_interspersed_args": False})
 def run(
-    script: str = typer.Argument(help="The Python script to run."),
-    args: Optional[list[str]] = typer.Argument(None, help="Arguments for the script."),
+    script: str = typer.Argument(help="The Python script to run, or file.py::function to call one function of it."),
+    args: Optional[list[str]] = typer.Argument(None, help="Arguments for the script, or --name value options for the function."),
     detach: bool = typer.Option(False, "--detach", "-d", help="Run the script itself elsewhere, so you can close this machine."),
     on: Optional[str] = typer.Option(None, "--on", help="With --detach: the provider to run the script on, e.g. ssh for a machine of yours."),
     timeout: str = typer.Option("24h", "--timeout", help="With --detach: how long the script may take in all."),
@@ -99,14 +97,32 @@ def run(
     env: Optional[list[str]] = typer.Option(None, "--env", help="With --detach: pass this variable of your shell on. Repeatable."),
     providers: Optional[list[str]] = typer.Option(None, "--provider", "-p", help="With --detach: send only these providers' logins. Repeatable."),
 ) -> None:
-    """Run a script; with --detach, on a machine that stays on after this one is closed.
+    """Run a script, or one function of it; with --detach, on a machine that stays on after this one is closed.
+
+    file.py::fn --x 3 calls fn remotely with x=3 (a @app.local_entrypoint or plain function runs here). A script
+    with a @app.local_entrypoint that its own code doesn't call gets it called, with --name value options.
 
     A detached script runs as a small CPU job: on your own machine over SSH if you have one set up, else on
     Modal's free credit or a few cents a day at Hugging Face. It submits its jobs, waits for them and moves them when
     a machine is lost, exactly as it would here.
     """
     if not detach:
-        raise typer.Exit(subprocess.call([sys.executable, script, *(args or [])], env=dict(os.environ)))
+        from pathlib import Path
+
+        from neocompute.cli import loader
+
+        try:
+            if "::" in script:
+                value = loader.run_target(script, list(args or []))
+                if value is not None:
+                    console.print(repr(value), highlight=True)
+            else:
+                loader.run_script(Path(script), list(args or []))
+        except ComputeError as exc:
+            _fail("\n".join([str(exc), *getattr(exc, "__notes__", [])]))
+        return
+    if "::" in script:
+        _fail("--detach runs a whole script; put the call in its main block")
     try:
         with console.status(f"Sending {escape(script)} to a machine that stays on..."):
             started = _run(

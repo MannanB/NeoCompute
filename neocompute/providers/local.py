@@ -44,10 +44,11 @@ from neocompute.core.workload import Workload, host_python_version
 from neocompute.errors import ConfigError, InfrastructureError, UnsupportedCapabilityError
 from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime.paths import ENV_PATH_MAP
-from neocompute.runtime.worker import ENV_JOB_DIR
+from neocompute.runtime.worker import ENV_JOB_DIR, MANIFEST_FILE
 
 if TYPE_CHECKING:
     from neocompute.config import Config
+    from neocompute.storage import Storage
 
 _LAUNCHER = Path(__file__).with_name("_local_launcher.py")
 _PACKAGE_DIR = Path(__file__).resolve().parent.parent
@@ -223,6 +224,8 @@ class LocalProvider(Provider):
         return Capabilities(
             gpu=bool(self._gpus()),
             custom_images=self.mode == "docker",
+            system_packages=self.mode == "docker",
+            registry_images=self.mode == "docker",
             max_concurrency=self.max_concurrency,
             notes=(
                 ("Subprocess mode uses the host Python environment; mounts are reached via resolve_path.",)
@@ -230,6 +233,12 @@ class LocalProvider(Provider):
                 else ("Docker mode installs packages on every run; no image caching yet.",)
             ),
         )
+
+    def volume_storage(self) -> Storage:
+        """A directory on this machine (only local jobs reach it)."""
+        from neocompute.storage.local import LocalStorage
+
+        return LocalStorage(str(self.root / "volumes"))
 
     async def store(self) -> ProviderStore:
         return ProviderStore(url=str(self.store_dir), local=True, client_url=str(self.store_dir))
@@ -300,6 +309,8 @@ class LocalProvider(Provider):
                     raise ValueError(f"Input path escapes job directory: {rel!r}")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
+            if workload.image.workdir and MANIFEST_FILE not in workload.inputs:  # mounts are placed here; the worker only moves in
+                (job_dir / MANIFEST_FILE).write_text(json.dumps({"workdir": workload.image.workdir}), encoding="utf-8")
             path_map = self._materialize(job_dir, workload)
         except OSError as exc:
             raise InfrastructureError(f"Could not prepare job directory: {exc}", job_id=job_id) from exc
@@ -360,6 +371,9 @@ class LocalProvider(Provider):
         env["PYTHONUNBUFFERED"] = "1"
         env[ENV_JOB_DIR] = str(job_dir)
         env[ENV_PATH_MAP] = json.dumps(path_map)
+        from neocompute.config import ENV_CLIENT_CONFIG, get_config
+
+        env[ENV_CLIENT_CONFIG] = get_config().model_dump_json()  # so the job can call other functions as its caller would
         return cmd, env, None
 
     def _container_name(self, job_id: str) -> str:
@@ -369,7 +383,7 @@ class LocalProvider(Provider):
         self, workload: Workload, job_dir: Path, job_id: str
     ) -> tuple[list[str], dict[str, str], list[str] | None]:
         name = self._container_name(job_id)
-        image = self.docker_image or f"python:{workload.image.python_version}-slim"
+        image = workload.image.base_image or self.docker_image or f"python:{workload.image.python_version}-slim"
         res = workload.resources
         cmd = [
             self.docker_binary, "run", "--rm", "--init", "--name", name,
@@ -397,8 +411,15 @@ class LocalProvider(Provider):
         for key in workload.secrets:  # value comes from the docker client's env, not argv
             cmd += ["-e", key]
         packages = [f"cloudpickle=={cloudpickle.__version__}", "fsspec", *workload.image.pip_packages]
+        setup = ""
+        if workload.image.apt_packages:
+            setup += "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "
+            setup += " ".join(shlex.quote(p) for p in workload.image.apt_packages) + " && "
+        for command in workload.image.commands:
+            setup += f"sh -c {shlex.quote(command)} && "
         script = (
-            "pip install --quiet --disable-pip-version-check --root-user-action=ignore "
+            setup
+            + "pip install --quiet --disable-pip-version-check --root-user-action=ignore "
             + " ".join(shlex.quote(p) for p in packages)
             + " && exec "
             + shlex.join(workload.command)

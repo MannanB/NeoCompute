@@ -34,6 +34,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ENV_CONFIG = "NEOCOMPUTE_CONFIG"
+ENV_CLIENT_CONFIG = "NEOCOMPUTE_CLIENT_CONFIG"
+"""Set by the local provider for its jobs: the submitting process's configuration, as JSON, so a
+function that calls other functions submits them the way its caller would."""
 _ENV_KEYS = {
     "provider": "NEOCOMPUTE_PROVIDER",
     "free_only": "NEOCOMPUTE_FREE_ONLY",
@@ -108,6 +111,10 @@ class Config(BaseModel):
     storage_options: dict[str, Any] = Field(default_factory=dict)
     """fsspec options for ``home``, e.g. ``{"endpoint_url": ...}`` for S3-compatible services."""
 
+    volumes_on: str | None = None
+    """Where writable volumes live unless ``Volume(on=...)`` says otherwise: a provider name
+    (``"modal"``, ``"huggingface"``: that provider's own storage) or a storage URL. ``None``: the home."""
+
     poll_interval: float = Field(default=1.0, gt=0)
     """Longest delay, in seconds, between job status polls."""
 
@@ -148,7 +155,13 @@ def get_config() -> Config:
     global _config
     with _lock:
         if _config is None:
-            _config = Config.model_validate(load_config_file())
+            inherited = os.environ.get(ENV_CLIENT_CONFIG)
+            if inherited:
+                import json
+
+                _config = Config.model_validate(json.loads(inherited))
+            else:
+                _config = Config.model_validate(load_config_file())
         return _config
 
 

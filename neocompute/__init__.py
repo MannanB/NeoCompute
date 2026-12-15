@@ -17,6 +17,25 @@ _EXPORTS: dict[str, str] = {
     "Function": "neocompute.api.function",
     "FunctionCall": "neocompute.engine.call",
     "Image": "neocompute.api.image",
+    "Secret": "neocompute.api.secret",
+    "Retries": "neocompute.api.retries",
+    "Cls": "neocompute.api.cls",
+    "parameter": "neocompute.runtime.cls",
+    "enter": "neocompute.runtime.cls",
+    "exit": "neocompute.runtime.cls",
+    "method": "neocompute.runtime.cls",
+    "batched": "neocompute.api.pool",
+    "concurrent": "neocompute.api.pool",
+    "enable_output": "neocompute.engine.output",
+    "Dict": "neocompute.runtime.kv",
+    "Queue": "neocompute.runtime.kv",
+    "forward": "neocompute.runtime.tunnel",
+    "Tunnel": "neocompute.runtime.tunnel",
+    "Cron": "neocompute.api.schedule",
+    "Period": "neocompute.api.schedule",
+    "is_local": "neocompute.runtime.context",
+    "current_function_call_id": "neocompute.runtime.context",
+    "current_input_id": "neocompute.runtime.context",
     "Volume": "neocompute.api.volume",
     "VolumeInfo": "neocompute.api.volume",
     "list_volumes": "neocompute.api.volume",
@@ -79,6 +98,16 @@ if TYPE_CHECKING:
     from neocompute.api.function import Function
     from neocompute.engine.call import FunctionCall
     from neocompute.api.image import Image
+    from neocompute.api.secret import Secret
+    from neocompute.api.retries import Retries
+    from neocompute.api.cls import Cls
+    from neocompute.api.pool import batched, concurrent
+    from neocompute.api.schedule import Cron, Period
+    from neocompute.engine.output import enable_output
+    from neocompute.runtime.cls import enter, exit, method, parameter
+    from neocompute.runtime.context import current_function_call_id, current_input_id, is_local
+    from neocompute.runtime.kv import Dict, Queue
+    from neocompute.runtime.tunnel import Tunnel, forward
     from neocompute.api.quotas import plan, quotas
     from neocompute import checkpoint
     from neocompute.api.volume import Volume, VolumeInfo, list_volumes

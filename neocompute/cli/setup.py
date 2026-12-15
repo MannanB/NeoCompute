@@ -27,6 +27,7 @@ provider = "auto"          # or "local", "ssh", "modal", "runpod", ...
 free_only = true           # never spend money
 # home = "s3://my-bucket/neocompute"    # REQUIRED for remote providers: holds writable volumes, checkpoints
 #                                        # and job files (or gs://..., hf://buckets/me/neocompute). `ncpt home <url>`
+# volumes_on = "modal"                   # keep writable volumes in a provider's storage instead (or a URL)
 # auto_providers = ["local", "modal"]    # default: every provider you're logged in to
 # max_attempts = 3                       # failover after infrastructure failures
 # spot = true                            # let every function use spot machines ("only": never pay for on-demand);
@@ -129,7 +130,7 @@ def login(
 
 @app.command()
 def home(
-    url: str = typer.Argument(None, help="Set the home to this URL: s3://bucket/prefix, gs://bucket/prefix or hf://buckets/me/name."),
+    url: str = typer.Argument(None, help="Set the home to this URL: s3://bucket/prefix, gs://bucket/prefix, hf://buckets/me/name or modal://volume."),
     check: bool = typer.Option(True, "--check/--no-check", help="Write and read back a test file."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:

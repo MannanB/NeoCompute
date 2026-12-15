@@ -34,6 +34,7 @@ from neocompute.errors import UnsupportedCapabilityError
 if TYPE_CHECKING:
     from neocompute.config import Config
     from neocompute.core.quota import QuotaPolicy
+    from neocompute.storage import Storage
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,8 @@ class ProviderStore:
     """Storage that belongs to a provider and outlives its jobs (e.g. a Modal Volume).
 
     Only a cache: source volumes are built once per provider and kept here.
-    Writable volumes and checkpoints always live in the home.
+    Writable volumes live in the home, or in ``Provider.volume_storage`` when a
+    volume asks for it (``Volume(on=...)``); checkpoints always live in the home.
     """
 
     url: str
@@ -100,6 +102,13 @@ class Provider(ABC):
         """The provider's own persistent storage, if it has one: a cache for source-volume builds."""
         return None
 
+    def volume_storage(self) -> Storage | None:
+        """Storage of the provider's own that can hold writable volumes (``Volume(on=<name>)``), if any.
+
+        Its jobs reach it fastest; jobs elsewhere reach it with your login for this provider.
+        """
+        return None
+
     def validate(self, workload: Workload) -> None:
         """Raise ``UnsupportedCapabilityError`` if the workload needs an unsupported feature."""
         caps = self.capabilities()
@@ -108,6 +117,10 @@ class Provider(ABC):
             missing.append("GPUs")
         if workload.image.pip_packages and not caps.custom_images:
             missing.append("installing pip packages")
+        if workload.image.system_setup and not caps.system_packages:
+            missing.append("apt_install / run_commands (no root there)")
+        if workload.image.base_image and not caps.registry_images:
+            missing.append(f"container images (Image.from_registry({workload.image.base_image!r}))")
         if workload.image.mounts and not caps.code_mounts:
             missing.append("code mounts")
         if workload.volumes and not caps.volumes:

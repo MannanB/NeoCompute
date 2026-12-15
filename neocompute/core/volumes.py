@@ -189,13 +189,13 @@ def local_store_dir(config: Config) -> Path:
     return config.state_dir / "store"
 
 
-def volume_log(name: str, config: Config) -> tuple[rv.VolumeLog, str]:
-    """The writable volume ``name`` as this machine sees it, in the home."""
+def volume_log(name: str, config: Config, storage: Any = None) -> tuple[rv.VolumeLog, str]:
+    """The writable volume ``name`` as this machine sees it, in ``storage`` (default: the home)."""
     from neocompute.storage import open_storage
 
-    if config.home:
+    if storage is None and config.home:
         storage = open_storage(config.home, **config.storage_options)
-    else:
+    elif storage is None:
         storage = open_storage(str(config.state_dir / "storage"))  # jobcontext.local_home_dir
     storage._prepare()
     url = storage.url_for(f"volumes/{name}")

@@ -14,6 +14,11 @@ A provider's own store (a Modal Volume, an SSH machine's disk) is only a
 cache: source volumes are built there once and reused. It never holds data
 you would lose by switching provider.
 
+A writable volume can instead live in one provider's own storage
+(``Volume("ckpts", on="modal")``) or in any other storage URL. Jobs on that
+provider reach it from inside its network; jobs elsewhere reach it with your
+login for it, sent as a secret, so switching provider never moves the data.
+
 Credentials travel only through the provider's secret mechanism.
 """
 
@@ -28,7 +33,8 @@ from typing import Any
 from neocompute.config import Config
 from neocompute.core import volumes as cv
 from neocompute.core.workload import VolumeMount, Workload
-from neocompute.errors import UnsupportedCapabilityError
+from neocompute.errors import ConfigError, UnsupportedCapabilityError
+from neocompute.providers import available_providers, get_provider
 from neocompute.providers.base import Provider, ProviderStore
 from neocompute.runtime.context import CONTEXT_FILE
 from neocompute.storage import Storage, open_storage
@@ -63,6 +69,41 @@ def storage_reach(provider: Provider, storage: Storage) -> str | None:
     if reason is not None:
         return reason
     return None
+
+
+HOME = "home"
+"""``Volume(on="home")``: the home, even when ``Config.volumes_on`` says otherwise."""
+_URL_OWNERS = {"modal://": "modal", "hf://buckets/": "huggingface", "gs://": "gcp", "gcs://": "gcp"}
+
+
+def volume_owner(on: str | None) -> str | None:
+    """The provider whose storage ``Volume(on=...)`` names, if any. Offline."""
+    if not on or on == HOME:
+        return None
+    if "://" not in on:
+        return on if on in available_providers() else "local"
+    return next((owner for prefix, owner in _URL_OWNERS.items() if on.startswith(prefix)), None)
+
+
+def volume_storage(on: str | None, config: Config) -> Storage:
+    """Where a writable volume with ``on`` lives: the home, a provider's own storage, or a storage URL."""
+    if not on or on == HOME:
+        return home_storage(config)
+    if on in available_providers():
+        storage = get_provider(on, config).volume_storage()
+        if storage is None:
+            raise ConfigError(
+                f"{on!r} has no storage of its own for volumes; use a storage URL instead (on='s3://...', 'modal://...')"
+            )
+        return storage
+    if config.home and on.rstrip("/") == config.home.rstrip("/"):
+        return home_storage(config)
+    return open_storage(on)
+
+
+def volume_owners(workload: Workload) -> list[str]:
+    """For each writable volume that lives in a provider's storage, that provider."""
+    return [owner for v in workload.volumes if v.writable and (owner := volume_owner(v.on)) is not None]
 
 
 def _join(url: str, key: str) -> str:
@@ -121,8 +162,22 @@ async def attach(
     await asyncio.to_thread(home._prepare)  # e.g. create the bucket before the job writes to it
 
     def use_home() -> dict[str, Any]:
-        needs.add(home.remote_secrets(), home.remote_requirements())
+        needs.add(home.remote_secrets_for(provider.name), home.remote_requirements())
         return home.remote_options()
+
+    async def use_volume_storage(volume: VolumeMount) -> tuple[str, dict[str, Any]]:
+        if not volume.on:
+            return home.url_for(f"volumes/{volume.name}"), use_home()
+        storage = await asyncio.to_thread(volume_storage, volume.on, config)
+        if not provider.local_filesystem:
+            reason = (
+                "is on this machine" if not storage.remote_accessible else storage.reachable_from(provider.name)
+            )
+            if reason is not None:
+                raise UnsupportedCapabilityError(f"{provider.name!r} can't reach volume {volume.name!r} ({storage.url}): {reason}")
+        await asyncio.to_thread(storage._prepare)
+        needs.add(storage.remote_secrets_for(provider.name), storage.remote_requirements())
+        return storage.url_for(f"volumes/{volume.name}"), storage.remote_options()
 
     def use_store() -> dict[str, Any]:
         assert store is not None
@@ -133,7 +188,8 @@ async def attach(
     for volume in workload.volumes:
         entry: dict[str, Any] = {"name": volume.name, "target": volume.target}
         if volume.writable:
-            entry.update(kind="writable", url=home.url_for(f"volumes/{volume.name}"), options=use_home())
+            url, options = await use_volume_storage(volume)
+            entry.update(kind="writable", url=url, options=options)
         else:
             source = dict(volume.source or {})
             describe = source.pop("describe", None)
@@ -154,7 +210,15 @@ async def attach(
 
     checkpoint = {"url": home.url_for(f"checkpoints/{call_id}"), "options": use_home()}
 
-    spec = {"call_id": call_id, "job_id": job_id, "attempt": attempt, "checkpoint": checkpoint, "volumes": mounts}
+    spec = {
+        "call_id": call_id,
+        "job_id": job_id,
+        "attempt": attempt,
+        "checkpoint": checkpoint,
+        "volumes": mounts,
+        "home": {"url": home.url, "options": use_home()},
+        "function": workload.name,
+    }
     update: dict[str, Any] = {
         "inputs": {**workload.inputs, **inputs, CONTEXT_FILE: json.dumps(spec).encode()},
         "secrets": {**needs.secrets, **workload.secrets},

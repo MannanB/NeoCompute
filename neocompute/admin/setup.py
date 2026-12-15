@@ -80,9 +80,9 @@ async def plan_overview(
     }
 
 
-def volumes_overview() -> list[dict[str, Any]]:
-
-    return [v.model_dump(mode="json") for v in list_volumes()]
+def volumes_overview(on: str | None = None) -> list[dict[str, Any]]:
+    """Writable volumes where new ones go, or in ``on`` (a provider name, storage URL or "home")."""
+    return [v.model_dump(mode="json") for v in list_volumes(on=on)]
 
 
 def config_dict(config: Config | None = None) -> dict[str, Any]:

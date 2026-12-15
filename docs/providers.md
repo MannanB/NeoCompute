@@ -105,6 +105,7 @@ ncpt home                               # shows the home and which providers' jo
 home = "s3://my-bucket/neocompute"      # any S3-compatible service (pip install 'neocompute[s3]')
 # home = "hf://buckets/me/neocompute"   # Hugging Face bucket
 # home = "gs://my-bucket/neocompute"    # Google Cloud Storage; only gcp and local jobs can reach it
+# home = "modal://neocompute-home"      # a Modal Volume; other providers' jobs get your Modal login
 ```
 
 The home holds:
@@ -115,6 +116,8 @@ The home holds:
 - job bundles for providers that fetch their files from storage (all but Modal and SSH)
 
 Without a home, only local jobs run. Their home is `~/.neocompute/storage`, which remote jobs can't reach.
+
+A single writable volume can live in a provider's own storage instead: `nc.Volume("ckpts", on="modal")` (see [lib.md](lib.md#keeping-a-volume-in-a-providers-storage)). Jobs on that provider reach it fastest. Jobs on other providers reach it with your login for that provider, and the scheduler prefers the owner when offers tie.
 
 Its credentials go to a job only as a secret, or as environment variables on providers that have no secrets (stated below). Use a key that can reach only this bucket.
 
@@ -225,7 +228,7 @@ Serverless containers with a wide range of GPUs. For each distinct environment (
 - If anything was billed this month, the credit is treated as used up.
 - Modal reports how much credit covered this month's bill, not how much is left. With credit beyond the plan's (a grant or promo), set `monthly_credits_usd` to it so `free_only` can use it.
 
-**Storage**: source volume builds are cached in a Modal Volume named `neocompute-store`. **Needs a home** for writable volumes and checkpoints.
+**Storage**: source volume builds are cached in a Modal Volume named `neocompute-store`. **Needs a home** for checkpoints; the home can itself be a Modal Volume (`ncpt home modal://neocompute-home`). Writable volumes with `on="modal"` live in the Modal Volume `neocompute-volumes`.
 
 GPUs: T4, L4, A10G, A100-40GB, A100-80GB, L40S, H100, H200, B200 and RTX-PRO-6000, 1 to 8 per container (A10G up to 4).
 

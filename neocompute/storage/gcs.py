@@ -18,6 +18,8 @@ AMBIENT_PROVIDERS = frozenset({"gcp"})
 
 
 class GCSStorage(Storage):
+    owner = "gcp"
+
     def __init__(self, url: str, **options: Any) -> None:
         super().__init__(url.replace("gcs://", "gs://", 1), **options)
 

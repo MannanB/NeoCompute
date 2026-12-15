@@ -16,6 +16,8 @@ _BUCKET_URL = re.compile(r"^hf://buckets/(?P<ns>[^/]+)/(?P<name>[^/]+)(?:/(?P<pr
 
 
 class HuggingFaceStorage(Storage):
+    owner = "huggingface"
+
     def __init__(self, url: str, *, token: str | None = None, **options: Any) -> None:
         match = _BUCKET_URL.match(url.rstrip("/"))
         if not match:

@@ -13,7 +13,7 @@ from typing import Any, Optional
 import typer
 
 from neocompute import __version__
-from neocompute.cli import jobs, prices, setup, spend, volumes
+from neocompute.cli import apps, jobs, prices, setup, spend, volumes
 from neocompute.cli.ui import _banner, console, err
 from neocompute.config import configure
 from neocompute.errors import ComputeError
@@ -68,9 +68,12 @@ def dashboard(
     serve(host=host, port=port, open_browser=open_browser)
 
 
-for module in (jobs, spend, prices, setup):
+for module in (jobs, apps, spend, prices, setup):
     app.registered_commands += module.app.registered_commands
 app.add_typer(volumes.app, name="volumes")
+app.add_typer(apps.apps_app, name="apps")
+app.add_typer(apps.secret_app, name="secret")
+app.add_typer(apps.schedule_app, name="schedule")
 app.add_typer(setup.config_app, name="config")
 
 

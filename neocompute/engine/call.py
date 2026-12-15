@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import pickle
 import time
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
+from neocompute._aio import with_aio, with_aio_static
 from neocompute._sync import run_sync
 from neocompute.config import get_config
 from neocompute.core.job import FailureKind, JobHandle, JobState, JobStatus
 from neocompute.core.state import StateStore
 from neocompute.core.workload import Workload
-from neocompute.engine import jobcontext
+from neocompute.engine import jobcontext, output
 from neocompute.engine.scheduler import get_scheduler
 from neocompute.errors import (
     FunctionTimeoutError,
@@ -30,6 +32,9 @@ from neocompute.providers import get_provider
 from neocompute.providers.base import Provider
 from neocompute.runtime import serialization
 from neocompute.runtime.worker import RESULT_FILE
+
+if TYPE_CHECKING:
+    from neocompute.api.retries import Retries
 
 R = TypeVar("R")
 
@@ -50,13 +55,29 @@ def call_file(call_id: str) -> Path:
     return Path(get_config().state_dir) / "calls" / f"{call_id}.pkl"
 
 
-def save_call(call_id: str, workload: Workload, provider: str | None, max_attempts: int) -> None:
-    """Keep what failover needs, so a new process can still move the call. Secrets are not written."""
-    if max_attempts <= 1 and not spot_allowed(workload):
+def save_call(
+    call_id: str,
+    workload: Workload,
+    provider: str | None,
+    max_attempts: int,
+    retries: Retries | None = None,
+    secret_names: tuple[str, ...] = (),
+) -> None:
+    """Keep what failover and retries need, so a new process can still move the call.
+
+    Secret values are not written: only the names of named secrets, looked up again when needed.
+    """
+    if max_attempts <= 1 and not spot_allowed(workload) and retries is None:
         return
     path = call_file(call_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"workload": workload.model_copy(update={"secrets": {}}), "provider": provider, "max_attempts": max_attempts}
+    data = {
+        "workload": workload.model_copy(update={"secrets": {}}),
+        "provider": provider,
+        "max_attempts": max_attempts,
+        "retries": retries,
+        "secret_names": list(secret_names),
+    }
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(pickle.dumps(data))
     tmp.replace(path)
@@ -64,9 +85,40 @@ def save_call(call_id: str, workload: Workload, provider: str | None, max_attemp
 
 def load_call(call_id: str) -> dict[str, Any] | None:
     try:
-        return pickle.loads(call_file(call_id).read_bytes())
+        data = pickle.loads(call_file(call_id).read_bytes())
     except FileNotFoundError:
         return None
+    names = data.get("secret_names") or []
+    if names and data.get("workload") is not None:
+        from neocompute.api.secret import Secret, merge
+
+        try:
+            values = merge(Secret.from_name(n) for n in names)
+        except Exception as exc:  # the call can still be waited for; moving it would lack the secret
+            log.warning("Call %s: could not read its secrets again (%s)", call_id, exc)
+        else:
+            data["workload"] = data["workload"].model_copy(update={"secrets": values})
+    return data
+
+
+def application_error(result: dict[str, Any], job_id: str) -> BaseException:
+    """The exception a failed call raised, rebuilt from its result (or a ``RemoteError`` describing it)."""
+    note = f"Remote traceback (job {job_id}, stage {result['stage']}):\n{result['traceback']}"
+    exc: BaseException | None = None
+    if result.get("exception") is not None:
+        try:
+            exc = serialization.loads(result["exception"])
+        except Exception:
+            exc = None
+    if not isinstance(exc, BaseException):
+        return RemoteError(
+            f"{result['exc_type']}: {result['message']}",
+            exc_type=result["exc_type"],
+            remote_traceback=result["traceback"],
+            job_id=job_id,
+        )
+    exc.add_note(note)
+    return exc
 
 
 class FunctionCall(Generic[R]):
@@ -89,6 +141,7 @@ class FunctionCall(Generic[R]):
         provider_spec: str | None = None,
         max_attempts: int = 1,
         attempt: int = 1,
+        retries: Retries | None = None,
     ) -> None:
         self.handle = handle
         self._provider = provider
@@ -98,6 +151,7 @@ class FunctionCall(Generic[R]):
         self._provider_spec = provider_spec
         self.max_attempts = max_attempts
         self.attempt = attempt
+        self.retries = retries
         self._outcome: tuple[bool, Any] | None = None
         self._checkpointed = False
 
@@ -136,6 +190,7 @@ class FunctionCall(Generic[R]):
             provider_spec=saved.get("provider"),
             max_attempts=saved.get("max_attempts", 1),
             attempt=record.attempt,
+            retries=saved.get("retries"),
         )
 
     async def get_async(self, timeout: float | None = None) -> R:
@@ -146,11 +201,13 @@ class FunctionCall(Generic[R]):
         deadline = None if timeout is None else time.monotonic() + timeout
         while self._outcome is None:
             left = None if deadline is None else max(0.0, deadline - time.monotonic())
-            status = await self._provider.wait(self.handle, timeout=left, poll_interval=get_config().poll_interval)
+            status = await self._wait(left)
             if not status.state.is_terminal:
                 raise TimeoutError(f"Job {self.job_id} still {status.state.value} after {timeout}s")
             outcome = await self._resolve(status)
             if not outcome[0] and isinstance(outcome[1], InfrastructureError) and await self._failover(outcome[1], deadline):
+                continue
+            if not outcome[0] and not isinstance(outcome[1], InfrastructureError) and await self._retry(outcome[1], deadline):
                 continue
             self._outcome = outcome
             await self._finish(outcome)
@@ -159,8 +216,87 @@ class FunctionCall(Generic[R]):
             return value
         raise value
 
+    @with_aio("get_async")
     def get(self, timeout: float | None = None) -> R:
         return run_sync(self.get_async(timeout))
+
+    async def _wait(self, timeout: float | None) -> JobStatus:
+        """Wait for the current attempt to end, printing its output meanwhile if ``enable_output`` is on."""
+        poll = get_config().poll_interval
+        if not output.enabled():
+            return await self._provider.wait(self.handle, timeout=timeout, poll_interval=poll)
+        shown = 0
+
+        async def show() -> None:
+            nonlocal shown
+            try:
+                text = await self._provider.logs(self.handle)
+            except Exception:
+                return
+            if len(text) > shown:
+                output.write(text[shown:])
+                shown = len(text)
+
+        waiter = asyncio.ensure_future(self._provider.wait(self.handle, timeout=timeout, poll_interval=poll))
+        try:
+            while not waiter.done():
+                await show()
+                await asyncio.wait({waiter}, timeout=max(poll, 0.5))
+            await show()
+            return waiter.result()
+        finally:
+            waiter.cancel()
+
+    @staticmethod
+    async def gather_async(*calls: FunctionCall[Any]) -> list[Any]:
+        """Wait for every call; on the first failure the others are cancelled and the error is raised."""
+        tasks = [asyncio.ensure_future(c.get_async()) for c in calls]
+        try:
+            return list(await asyncio.gather(*tasks))
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*(c.cancel_async() for c in calls), return_exceptions=True)
+            raise
+
+    @with_aio_static(gather_async)
+    def gather(*calls: FunctionCall[Any]) -> list[Any]:
+        """The results of ``calls``, in order: ``FunctionCall.gather(a.spawn(1), b.spawn(2))``."""
+        return run_sync(FunctionCall.gather_async(*calls))
+
+    async def _retry(self, error: BaseException, deadline: float | None) -> bool:
+        """Run the call again after the function raised or timed out, if its ``Retries`` allow."""
+        if self.retries is None or self._workload is None or not self.retries.should_retry(error):
+            return False
+        used = len(
+            {
+                r.attempt
+                for r in self._store.call_jobs(self.call_id)
+                if r.handle is not None and r.failure in (FailureKind.APPLICATION, FailureKind.TIMEOUT)
+            }
+        )
+        if used > self.retries.max_retries:
+            error.add_note(f"Gave up after {self.retries.max_retries} retries")
+            return False
+        delay = self.retries.delay(used)
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            return False
+        log.warning(
+            "Call %s: attempt %d failed (%s); retry %d of %d in %.0fs",
+            self.call_id,
+            self.attempt,
+            f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}",
+            used,
+            self.retries.max_retries,
+            delay,
+        )
+        await asyncio.sleep(delay)
+        provider, handle = await get_scheduler().submit(
+            self._workload, provider=self._provider_spec, call_id=self.call_id, attempt=self.attempt + 1
+        )
+        self.handle, self._provider = handle, provider
+        self.attempt += 1
+        return True
 
     async def _failover(self, error: InfrastructureError, deadline: float | None = None) -> bool:
         """Resubmit after an infrastructure failure, avoiding every offer that failed this call.
@@ -175,7 +311,10 @@ class FunctionCall(Generic[R]):
         jobs = self._store.call_jobs(self.call_id)
         preemptions = sum(r.failure is FailureKind.PREEMPTED for r in jobs)
         preempted = isinstance(error, PreemptedError)
-        if not preempted and self.attempt - preemptions >= self.max_attempts:
+        retried = len(
+            {r.attempt for r in jobs if r.handle is not None and r.failure in (FailureKind.APPLICATION, FailureKind.TIMEOUT)}
+        )
+        if not preempted and self.attempt - preemptions - retried >= self.max_attempts:
             return False
         spot = spot_allowed(workload)
         if spot and preemptions > config.max_preemptions:
@@ -302,26 +441,12 @@ class FunctionCall(Generic[R]):
         return outcome
 
     def _application_error(self, result: dict[str, Any]) -> BaseException:
-        note = f"Remote traceback (job {self.job_id}, stage {result['stage']}):\n{result['traceback']}"
-        exc: BaseException | None = None
-        if result.get("exception") is not None:
-            try:
-                exc = serialization.loads(result["exception"])
-            except Exception:
-                exc = None
-        if not isinstance(exc, BaseException):
-            return RemoteError(
-                f"{result['exc_type']}: {result['message']}",
-                exc_type=result["exc_type"],
-                remote_traceback=result["traceback"],
-                job_id=self.job_id,
-            )
-        exc.add_note(note)
-        return exc
+        return application_error(result, self.job_id)
 
     async def status_async(self) -> JobStatus:
         return await self._provider.status(self.handle)
 
+    @with_aio("status_async")
     def status(self) -> JobStatus:
         return run_sync(self.status_async())
 
@@ -330,11 +455,57 @@ class FunctionCall(Generic[R]):
         status = await self._provider.status(self.handle)
         self._store.update_status(self.job_id, status)
 
-    def cancel(self) -> None:
+    @with_aio("cancel_async")
+    def cancel(self, terminate_containers: bool = True) -> None:
+        """Stop the call (``terminate_containers`` is accepted for Modal compatibility: it always stops)."""
         run_sync(self.cancel_async())
 
     async def logs_async(self) -> str:
         return await self._provider.logs(self.handle)
 
+    @with_aio("logs_async")
     def logs(self) -> str:
         return run_sync(self.logs_async())
+
+    async def tunnels_async(self, timeout: float | None = 300.0) -> dict[int, Any]:
+        """Ports the job forwarded with ``nc.forward`` (port -> ``Tunnel``). Waits for at least one,
+        until ``timeout``; raises the call's error if it ends first."""
+        from neocompute.runtime.tunnel import Tunnel
+
+        home = jobcontext.home_storage(get_config())
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            found: dict[int, Tunnel] = {}
+            for key in await home.list(f"tunnels/{self.call_id}"):
+                try:
+                    record = json.loads(await home.get(key))
+                except (FileNotFoundError, ValueError):
+                    continue
+                found[int(record["port"])] = Tunnel(url=record["url"], port=int(record["port"]))
+            if found:
+                return found
+            status = await self.status_async()
+            if status.state.is_terminal:
+                await self.get_async()
+                raise RuntimeError(f"Call {self.call_id} ended without forwarding a port")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(f"Call {self.call_id} forwarded no port within {timeout}s")
+            await asyncio.sleep(min(get_config().poll_interval * 2, 2.0))
+
+    @with_aio("tunnels_async")
+    def tunnels(self, timeout: float | None = 300.0) -> dict[int, Any]:
+        return run_sync(self.tunnels_async(timeout))
+
+    async def get_web_url_async(self, timeout: float | None = 300.0) -> str:
+        tunnels = await self.tunnels_async(timeout)
+        return str(tunnels[min(tunnels)].url)
+
+    @with_aio("get_web_url_async")
+    def get_web_url(self, timeout: float | None = 300.0) -> str:
+        """The public address of a web endpoint call (``@app.web_server``, ``@app.asgi_app``, ``nc.forward``)."""
+        return run_sync(self.get_web_url_async(timeout))
+
+    @property
+    def object_id(self) -> str:
+        """The call id, under Modal's name for it."""
+        return self.call_id

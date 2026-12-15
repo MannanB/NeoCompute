@@ -40,6 +40,8 @@ class Mount(BaseModel):
     target: str
     is_dir: bool
     ignore: tuple[str, ...] = DEFAULT_IGNORE
+    python_path: bool = False
+    """Put the directory holding ``target`` on ``sys.path`` (``Image.add_local_python_source``)."""
 
     @field_validator("target")
     @classmethod
@@ -60,6 +62,8 @@ class VolumeMount(BaseModel):
     """Identity of the build: a hash of the pinned source."""
     payload: bytes | None = Field(default=None, repr=False)
     """The pickled function, for a function source."""
+    on: str | None = None
+    """Where a writable volume lives: a provider name or a storage URL; ``None`` for the home."""
 
     @property
     def writable(self) -> bool:
@@ -80,6 +84,21 @@ class ImageSpec(BaseModel):
     pip_packages: tuple[str, ...] = ()
     env: dict[str, str] = Field(default_factory=dict)
     mounts: tuple[Mount, ...] = ()
+    base_image: str | None = None
+    """A container image to start from (``Image.from_registry``); it must have Python. Only providers
+    that run containers you choose can use it (``Capabilities.registry_images``)."""
+    apt_packages: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+    """Shell commands run as root (or with sudo) before pip installs, once per machine."""
+    use_uv: bool = False
+    """Install pip packages with uv where it is available."""
+    workdir: str | None = None
+    """The directory calls start in."""
+
+    @property
+    def system_setup(self) -> bool:
+        """Needs root on the machine: apt packages or shell commands."""
+        return bool(self.apt_packages or self.commands)
 
 
 class Workload(BaseModel):

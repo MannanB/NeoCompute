@@ -93,6 +93,12 @@ class HuggingFaceProvider(HomeProvider):
             self.namespace = self.api.whoami()["name"]
         return self.namespace
 
+    def volume_storage(self) -> Storage:
+        """The private bucket ``<namespace>/neocompute`` (volumes go under ``volumes/``)."""
+        from neocompute.storage.huggingface import HuggingFaceStorage
+
+        return HuggingFaceStorage.for_bucket(f"{self._namespace()}/neocompute", token=self.token)
+
     async def store(self) -> ProviderStore:
         """The private bucket ``<namespace>/neocompute``, under ``store/``."""
         if self._store_storage is None:
@@ -116,6 +122,7 @@ class HuggingFaceProvider(HomeProvider):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             gpu=True,
+            registry_images=True,
             max_concurrency=self.max_concurrency,
         )
 
@@ -151,7 +158,7 @@ class HuggingFaceProvider(HomeProvider):
 
     def start(self, workload: Workload, job_id: str, offer: ComputeOffer, shipment: Shipment) -> tuple[str, dict[str, Any]]:
         info = self.api.run_job(
-            image=self.image or f"python:{shipment.python_version}",
+            image=workload.image.base_image or self.image or f"python:{shipment.python_version}",
             command=["python", "-c", shipment.script],
             env={"PYTHONUNBUFFERED": "1"},
             secrets=shipment.secrets,

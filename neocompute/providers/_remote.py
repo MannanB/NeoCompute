@@ -123,6 +123,7 @@ class HomeProvider(Provider):
                 runtime_sha256=digest,
                 job_url=storage.url_for(prefix),
                 storage_options=storage.remote_options(),
+                setup=bundle.setup_spec(workload),
             ),
             python_version=workload.image.python_version,
             requirements=requirements,

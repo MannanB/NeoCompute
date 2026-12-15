@@ -12,6 +12,7 @@ both sides.
 
 from __future__ import annotations
 
+import functools
 import site
 import sys
 import sysconfig
@@ -60,9 +61,19 @@ def is_user_module(module: types.ModuleType) -> bool:
     return not any(path.is_relative_to(root) for root in _system_paths())
 
 
-def _user_modules(objects: Iterable[Any]) -> set[types.ModuleType]:
+def _user_modules(objects: Iterable[Any], depth: int = 3) -> set[types.ModuleType]:
     modules: set[types.ModuleType] = set()
     for obj in objects:
+        if depth > 0:  # look inside containers and partials: a class handed over in a functools.partial, ...
+            inner: list[Any] = []
+            if isinstance(obj, functools.partial):
+                inner = [obj.func, *obj.args, *obj.keywords.values()]
+            elif isinstance(obj, (tuple, list, set, frozenset)):
+                inner = list(obj)
+            elif isinstance(obj, dict):
+                inner = [*obj.keys(), *obj.values()]
+            if inner:
+                modules |= _user_modules(inner, depth - 1)
         if isinstance(obj, (types.FunctionType, type)):
             name = getattr(obj, "__module__", None)
         else:
@@ -102,6 +113,12 @@ def loads_call(data: bytes) -> tuple[Any, tuple[Any, ...], dict[str, Any]]:
 
 def dumps(obj: Any) -> bytes:
     return cloudpickle.dumps(obj, protocol=PROTOCOL)
+
+
+def dumps_with_code(obj: Any, roots: Iterable[Any]) -> bytes:
+    """Pickle ``obj``, with the user modules ``roots`` come from by value (for use on another machine)."""
+    with _pickle_by_value(_user_modules(list(roots))):
+        return cloudpickle.dumps(obj, protocol=PROTOCOL)
 
 
 def loads(data: bytes) -> Any:

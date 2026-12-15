@@ -1,13 +1,14 @@
 """Choosing where a workload runs, and submitting it there.
 
-Candidates are offers that meet the resource requirements, ranked by tier:
+Candidates are offers that meet the resource requirements (any of a job's GPU
+choices: ``gpu=["H100", "A100"]``), ranked by tier:
 
 0. free: costs nothing (your machine, or one you reach over SSH);
 1. credits: list price, covered by a free credit (e.g. Modal's monthly credit);
 2. paid: costs money, or the cost is unknown. Never used when ``free_only`` is on.
 
-A credit must have room for the job's full timeout. Within a tier,
-the smallest hardware that fits comes first, then the cheapest, then the
+A credit must have room for the job's full timeout. Within a tier, an earlier
+GPU choice comes first, then the smallest hardware that fits comes first, then the cheapest, then the
 configured provider order.
 
 Within a tier, among offers with the same GPUs, a provider that already
@@ -70,9 +71,12 @@ class Candidate:
     priority: int
     quota: QuotaPolicy | None = None
     missing_volumes: int = 0
-    """Volumes this provider does not keep yet, and would build."""
+    """Volumes this provider does not keep yet (and would build), plus writable volumes kept in
+    another provider's storage."""
     preemptions: int = 0
     """Times this spot offer was taken back in the last hour."""
+    preference: int = 0
+    """Which GPU choice of the job the offer meets: 0 for ``gpu``, then its fallbacks in order."""
 
     @property
     def ranking_cost(self) -> float:
@@ -84,6 +88,7 @@ class Candidate:
         gpu = self.offer.gpu
         return (
             self.tier,
+            self.preference,
             gpu.count if gpu else 0,
             round(gpu.vram_gb or 0) if gpu else 0,  # 23.99 and 24 GB are the same card
             self.missing_volumes,
@@ -147,8 +152,10 @@ class Scheduler:
         provider: str | None = None,
         exclude: Collection[tuple[str, str]] = (),
         volumes: Collection[str] = (),
+        owners: Collection[str] = (),
     ) -> Plan:
-        """Rank offers for ``spec``. ``volumes`` are registry keys (see ``jobcontext.volume_keys``)."""
+        """Rank offers for ``spec``. ``volumes`` are registry keys (see ``jobcontext.volume_keys``);
+        ``owners`` name the provider of each writable volume kept in a provider's storage."""
         names = self.provider_names(provider)
         plan = Plan()
         excluded = set(exclude)
@@ -161,6 +168,7 @@ class Scheduler:
             for candidate in group:
                 candidate.preemptions = preempted.get((candidate.provider.name, candidate.offer.name), 0)
                 candidate.missing_volumes = sum(candidate.provider.name not in copies.get(k, ()) for k in volumes)
+                candidate.missing_volumes += sum(candidate.provider.name != owner for owner in owners)
             plan.candidates.extend(group)
         plan.candidates.sort(key=Candidate.sort_key)
         return plan
@@ -199,7 +207,7 @@ class Scheduler:
             if (name, offer.name) in exclude:
                 plan.rejected.append(f"{label}: already failed this call")
                 continue
-            mismatches = offer.mismatches(spec)
+            preference, mismatches = offer.fit(spec)
             if mismatches:
                 if spot or not offer.spot:
                     plan.rejected.append(f"{label}: {'; '.join(mismatches)}")
@@ -211,7 +219,7 @@ class Scheduler:
             if spot == "only" and not offer.spot and hourly != 0:  # free hardware is always welcome
                 plan.rejected.append(f"{label}: on-demand (spot is \"only\")")
                 continue
-            candidate = Candidate(provider, offer, TIER_FREE if hourly == 0 else TIER_PAID, hourly, priority)
+            candidate = Candidate(provider, offer, TIER_FREE if hourly == 0 else TIER_PAID, hourly, priority, preference=preference)
             paid_reason = "cost unknown" if hourly is None else f"costs ${hourly:.3f}/h"
             policy = policies.get(offer.quota) if offer.quota and hourly else None
             if policy is not None and hourly is not None:
@@ -260,8 +268,9 @@ class Scheduler:
         """Submit ``workload`` to the best candidate. ``call_id`` groups the attempts of one call."""
         waited = False
         keys = jobcontext.volume_keys(workload)
+        owners = jobcontext.volume_owners(workload)
         while True:
-            plan = await self.plan(workload.resources, provider, exclude, keys)
+            plan = await self.plan(workload.resources, provider, exclude, keys, owners)
             if plan.candidates or not plan.busy:
                 break  # a candidate, or nothing will free up (fail below)
             if not waited:

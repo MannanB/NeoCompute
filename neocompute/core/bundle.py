@@ -103,6 +103,12 @@ def requirements(workload: Workload, extra: list[str] | None = None) -> list[str
     return seen
 
 
+def setup_spec(workload: Workload) -> dict[str, object]:
+    """What the bootstrap does before installing packages (see ``neocompute.runtime.bootstrap``)."""
+    image = workload.image
+    return {"apt": list(image.apt_packages), "commands": list(image.commands), "uv": image.use_uv}
+
+
 def job_files(workload: Workload) -> dict[str, bytes]:
     """The inputs, ``manifest.json`` and mount archives for ``workload``."""
     files = dict(workload.inputs)
@@ -112,7 +118,9 @@ def job_files(workload: Workload) -> dict[str, bytes]:
         digest = hashlib.sha256(data).hexdigest()[:24]
         name = f"mounts/{digest}" + (".tar.gz" if mount.is_dir else "")
         files[name] = data
-        mounts.append({"target": mount.target, "archive": name, "kind": "dir" if mount.is_dir else "file"})
+        mounts.append(
+            {"target": mount.target, "archive": name, "kind": "dir" if mount.is_dir else "file", "python_path": mount.python_path}
+        )
     manifest = {
         "version": 1,
         "name": workload.name,
@@ -121,6 +129,7 @@ def job_files(workload: Workload) -> dict[str, bytes]:
         "outputs": list(workload.outputs),
         "env": dict(workload.env),
         "mounts": mounts,
+        "workdir": workload.image.workdir,
     }
     files[MANIFEST_FILE] = json.dumps(manifest, sort_keys=True).encode()
     return files
