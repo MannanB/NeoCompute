@@ -160,6 +160,7 @@ Limits, options, pricing rules and login details for each provider are in [docs/
 | [Providers](docs/providers.md) | each provider in depth: capabilities, costs, limits, options and how to log in |
 | [CLI](docs/cli.md) | every `ncpt` command |
 | [Dashboard](docs/dashboard.md) | the local web dashboard |
+| [Examples](examples/) | a sweep, LLM fine-tuning on spot GPUs, embedding and search, an LLM server |
 
 ## Project status
 
