@@ -121,7 +121,7 @@ def check(name: str, timeout: float = 120, cancel: bool = True) -> None:
 SPOT_VOLUME = "contract-spot"
 
 
-@app.function(timeout=600, spot="only", max_attempts=1, volumes={"/data": nc.Volume(SPOT_VOLUME)})
+@app.function(timeout=600, spot=True, max_attempts=1, volumes={"/data": nc.Volume(SPOT_VOLUME)})
 def resumable():
     """Runs until its machine is taken back, then finishes from the checkpoint on the next one."""
     state = nc.checkpoint.load(default={"step": 0})

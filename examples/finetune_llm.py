@@ -16,8 +16,8 @@ Shows:
   call moves to another machine (any provider) and carries on from the last save;
 * ``checkpoint.attempt()``, ``spawn``, ``FunctionCall.from_id``, ``logs``, ``Volume.download``.
 
-With ``free_only`` on (the default), spot and paid GPUs only run on free credit (Modal,
-GCP trial, Lightning); Kaggle's free T4s work too.
+``spot=True`` means spot machines only (RunPod, Vast.ai, GCP, Lightning). With ``free_only``
+on (the default), those run only on free credit (GCP trial, Lightning).
 """
 
 from __future__ import annotations

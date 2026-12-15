@@ -29,7 +29,7 @@ free_only = true           # never spend money
 #                                        # and job files (or gs://..., hf://buckets/me/neocompute). `ncpt home <url>`
 # auto_providers = ["local", "modal"]    # default: every provider you're logged in to
 # max_attempts = 3                       # failover after infrastructure failures
-# spot = true                            # let every function use spot machines ("only": never pay for on-demand);
+# spot = true                            # run every function on spot machines only (never on-demand);
 #                                        # or per function: @app.function(spot=True)
 
 # [providers.ssh]                        # a machine of your own; or `ncpt login ssh`

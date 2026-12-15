@@ -615,7 +615,7 @@ def test_vast_spot_contract(vast, containers):
 def test_spot_container_gone_without_notice_is_preempted_and_deleted(vast, containers):
     nc.configure(provider="vast-fake", free_only=False, max_preemptions=0)
 
-    @app.function(timeout=600, gpu="RTX 4090", spot="only")
+    @app.function(timeout=600, gpu="RTX 4090", spot=True)
     def long_nap():
         time.sleep(60)
 

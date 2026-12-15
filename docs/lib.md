@@ -38,7 +38,7 @@ app = nc.App("research", image=nc.Image.python().pip_install("torch"), provider=
     env={"WANDB_MODE": "offline"},
     provider=None,           # overrides the app's and the config's provider
     max_attempts=None,       # overrides Config.max_attempts; 1 disables failover
-    spot=None,               # True, "only" or False; None means Config.spot. See Spot machines
+    spot=None,               # True (spot machines only) or False; None means Config.spot. See Spot machines
 )
 def train(cfg: dict) -> dict:
     ...
@@ -276,8 +276,7 @@ def train(steps):
 | `spot=` | Runs on |
 | --- | --- |
 | `False` (default) | never spot |
-| `True` | spot or on-demand, whichever ranks first; on-demand is the fallback when spot runs out |
-| `"only"` | spot, or hardware that costs nothing. Never pays an on-demand price |
+| `True` | spot machines only. It never falls back to on-demand: if no spot offer fits, the call fails |
 
 Set `spot = true` in the config (or `NEOCOMPUTE_SPOT=1`) to make it the default for every function. Spot offers cost money, so `free_only` still applies: they run on credits (GCP, Lightning) or with `free_only = false`.
 
@@ -288,7 +287,7 @@ Set `spot = true` in the config (or `NEOCOMPUTE_SPOT=1`) to make it the default 
 3. The call moves to the best offer left, on any provider, and your function starts again from its last checkpoint. The offer that was taken back is still allowed, but ranks 50% more expensive for each time that happened in the last hour, so a busy market gives way to the next cheapest.
 4. If nothing can take the call, neocompute keeps trying for `spot_wait` seconds (default 1800).
 
-This has its own limit: `max_preemptions` (default 10) per call, separate from `max_attempts`. After that, `spot=True` finishes on on-demand machines and `spot="only"` raises `PreemptedError`.
+This has its own limit: `max_preemptions` (default 10) per call, separate from `max_attempts`. After that, the call raises `PreemptedError`.
 
 **How much notice you get**
 
@@ -377,7 +376,7 @@ nc.configure(
     storage_options={},                       # fsspec options, e.g. {"endpoint_url": ...} for S3-compatible
     state_dir="~/.neocompute",                # SQLite job store and local data
     max_attempts=3,                           # failover limit per call
-    spot=False,                               # default for functions: True, "only" or False
+    spot=False,                               # default for functions: True (spot only) or False
     max_preemptions=10,                       # times a call may lose a spot machine and go back to spot
     spot_wait=1800,                           # seconds to keep looking for a machine after losing one
     keep_checkpoints=False,

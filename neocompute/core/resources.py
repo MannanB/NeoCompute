@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DEFAULT_TIMEOUT = 3600
 SPOT_PREFIX = "spot/"
@@ -48,9 +48,13 @@ class ResourceSpec(BaseModel):
     memory_gb: float | None = Field(default=None, gt=0)
     timeout: int = Field(default=DEFAULT_TIMEOUT, gt=0)
     """Seconds of wall-clock time before the job is stopped. Each attempt gets all of it."""
-    spot: bool | Literal["only"] | None = None
-    """Whether spot machines may run it: ``True`` (when cheapest), ``"only"`` (never pay for on-demand),
-    ``False`` (never), or ``None`` for ``Config.spot``."""
+    spot: bool | None = None
+    """``True``: run only on spot machines. ``False``: never on spot. ``None``: ``Config.spot``."""
+
+    @field_validator("spot", mode="before")
+    @classmethod
+    def _spot_only(cls, value: Any) -> Any:
+        return True if value == "only" else value  # older spelling of True
 
 
 class GPUOffer(BaseModel):

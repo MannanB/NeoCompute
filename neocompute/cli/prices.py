@@ -147,14 +147,14 @@ def plan(
     memory: Optional[float] = typer.Option(None, help="GB."),
     timeout: int = typer.Option(3600, help="Seconds; quotas must cover all of it."),
     provider: Optional[str] = typer.Option(None, help="Plan for one provider instead of 'auto'."),
-    spot: Optional[str] = typer.Option(None, help="Allow spot machines: yes, no or only. Default: your config."),
+    spot: Optional[str] = typer.Option(None, help="Spot machines only: yes or no. Default: your config."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Show where a job with these requirements would run, and why not elsewhere."""
     gpu_value: Any = int(gpu) if gpu and gpu.isdigit() else gpu
-    modes: dict[Optional[str], Any] = {None: None, "yes": True, "no": False, "only": "only"}
+    modes: dict[Optional[str], Any] = {None: None, "yes": True, "no": False, "only": True}
     if spot not in modes:
-        _fail(f"--spot must be yes, no or only, not {spot!r}")
+        _fail(f"--spot must be yes or no, not {spot!r}")
     data = _run(admin.plan_overview(gpu=gpu_value, cpu=cpu, memory=memory, timeout=timeout, provider=provider, spot=modes[spot]))
     if as_json:
         _print_json(data)

@@ -14,8 +14,8 @@ Within a tier, among offers with the same GPUs, a provider that already
 keeps the workload's source-volume builds comes before one that would build
 them again.
 
-Spot offers are candidates only when the job allows them (``ResourceSpec.spot``).
-They compete on price like any other; one that was taken back in the last hour
+A job with ``spot=True`` (``ResourceSpec.spot``) runs only on spot offers; any
+other job never does. Among spot offers, one that was taken back in the last hour
 (from any call) is ranked as if it cost 50% more for each time, so a market that
 keeps reclaiming machines loses to the next cheapest.
 
@@ -201,16 +201,16 @@ class Scheduler:
                 continue
             mismatches = offer.mismatches(spec)
             if mismatches:
-                if spot or not offer.spot:
+                if offer.spot == bool(spot):  # only offers this job could use
                     plan.rejected.append(f"{label}: {'; '.join(mismatches)}")
                 continue
             if offer.spot and not spot:
                 spot_skipped += 1
                 continue
-            hourly = offer.hourly_cost(spec)
-            if spot == "only" and not offer.spot and hourly != 0:  # free hardware is always welcome
-                plan.rejected.append(f"{label}: on-demand (spot is \"only\")")
+            if spot and not offer.spot:
+                plan.rejected.append(f"{label}: not a spot offer (spot=True)")
                 continue
+            hourly = offer.hourly_cost(spec)
             candidate = Candidate(provider, offer, TIER_FREE if hourly == 0 else TIER_PAID, hourly, priority)
             paid_reason = "cost unknown" if hourly is None else f"costs ${hourly:.3f}/h"
             policy = policies.get(offer.quota) if offer.quota and hourly else None

@@ -35,7 +35,7 @@ train.remote(3e-4)
 - The cost of every job is recorded. `ncpt spend` breaks it down by provider, function or GPU, and `ncpt prices` compares current prices across providers.
 - Volumes and checkpoints are stored in a bucket you own, not on a provider. See [volumes](docs/lib.md#volumes).
 - If a machine fails, the call is resubmitted to the next offer and can resume from its last checkpoint. See [failover](docs/lib.md#failover).
-- Functions can use spot instances on RunPod, Vast.ai, Google Cloud and Lightning, falling back to on-demand. See [spot machines](docs/lib.md#spot-machines).
+- Functions can run on spot instances on RunPod, Vast.ai, Google Cloud and Lightning. With `spot=True`, only spot instances are used. See [spot machines](docs/lib.md#spot-machines).
 - `ncpt run --detach` runs a script on another machine, so it keeps going after you shut yours down. See [detached runs](docs/lib.md#detached-runs).
 - Job history is kept in a local SQLite file. There is no server to run.
 

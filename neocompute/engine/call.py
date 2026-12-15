@@ -40,7 +40,7 @@ RECOVERY_DELAY, RECOVERY_MAX_DELAY = 15.0, 120.0
 log = logging.getLogger("neocompute")
 
 
-def spot_allowed(workload: Workload) -> bool | str:
+def spot_allowed(workload: Workload) -> bool:
     spot = workload.resources.spot
     return get_config().spot if spot is None else spot
 
@@ -179,10 +179,8 @@ class FunctionCall(Generic[R]):
             return False
         spot = spot_allowed(workload)
         if spot and preemptions > config.max_preemptions:
-            if spot == "only":
-                error.add_note(f"Taken back {preemptions} times (max_preemptions is {config.max_preemptions}), and spot=\"only\"")
-                return False
-            workload = workload.model_copy(update={"resources": workload.resources.model_copy(update={"spot": False})})
+            error.add_note(f"Taken back {preemptions} times (max_preemptions is {config.max_preemptions})")
+            return False
         exclude = {
             (r.provider, r.offer.name)
             for r in jobs

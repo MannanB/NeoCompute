@@ -44,7 +44,7 @@ Nothing to install here beyond neocompute: each function installs its own packag
 | `nc.resolve_path`, so the same code runs locally | all with volumes |
 | What it cost: `ncpt spend` | sweep |
 
-Not shown here: code mounts (`Image.add_local_dir`, see [the library docs](../docs/lib.md#images)) and `spot="only"` (see [Spot machines](../docs/lib.md#spot-machines)).
+Not shown here: code mounts (`Image.add_local_dir`, see [the library docs](../docs/lib.md#images)).
 
 ## Good to know
 

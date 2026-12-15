@@ -230,7 +230,7 @@ Unlike `ncpt providers --offers`, this asks *every* ready provider for offers, n
 
 Shows free credits (Modal, GCP trial, Colab units, ...) as meters: what's left, the limit, what running jobs hold in reserve, and when it resets or expires. Each row says whether the numbers come from the provider or from local tracking.
 
-### `ncpt plan [--gpu G] [--cpu C] [--memory GB] [--timeout S] [--spot yes|no|only] [--provider P] [--json]`
+### `ncpt plan [--gpu G] [--cpu C] [--memory GB] [--timeout S] [--spot yes|no] [--provider P] [--json]`
 
 Shows where a job with these requirements would run, without submitting anything: the eligible offers ranked best first, then every rejected offer with its reason.
 

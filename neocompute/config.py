@@ -29,7 +29,7 @@ from __future__ import annotations
 import os
 import threading
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -65,9 +65,9 @@ def _default_state_dir() -> Path:
     return Path(os.environ.get("NEOCOMPUTE_STATE_DIR", "~/.neocompute")).expanduser()
 
 
-def _env_spot() -> bool | str:
-    if os.environ.get("NEOCOMPUTE_SPOT", "").strip().lower() == "only":
-        return "only"
+def _env_spot() -> bool:
+    if os.environ.get("NEOCOMPUTE_SPOT", "").strip().lower() == "only":  # older spelling of true
+        return True
     return _env_bool("NEOCOMPUTE_SPOT", False)
 
 
@@ -91,9 +91,14 @@ class Config(BaseModel):
     """Never spend money: use only free hardware, or free credits with room for
     the job's full timeout. Offers with unknown cost are rejected."""
 
-    spot: bool | Literal["only"] = Field(default_factory=_env_spot)
-    """Whether functions that don't say may run on spot machines: cheaper, but taken back at any time.
-    ``True``: use spot when it is cheapest, on-demand otherwise. ``"only"``: never pay for on-demand."""
+    spot: bool = Field(default_factory=_env_spot)
+    """Whether functions that don't say run on spot machines: cheaper, but taken back at any time.
+    ``True``: only spot machines, never on-demand. ``False``: never spot."""
+
+    @field_validator("spot", mode="before")
+    @classmethod
+    def _spot_only(cls, value: Any) -> Any:
+        return True if value == "only" else value  # older spelling of True
 
     state_dir: Path = Field(default_factory=_default_state_dir)
     """Directory for the SQLite job store and local provider data."""
@@ -117,8 +122,8 @@ class Config(BaseModel):
     Spot machines being taken back don't count: see ``max_preemptions``."""
 
     max_preemptions: int = Field(default=10, ge=0)
-    """How often one call may lose its spot machine and go back to spot. After that it finishes on
-    on-demand machines (``spot=True``) or fails (``spot="only"``)."""
+    """How often one call may lose its spot machine and go back to spot. After that it fails with
+    ``PreemptedError``."""
 
     spot_wait: float = Field(default=1800.0, ge=0)
     """After losing a spot machine, how many seconds to keep looking when nothing can take the call."""

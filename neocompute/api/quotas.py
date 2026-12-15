@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Literal
 
 from neocompute._sync import run_sync
 from neocompute.core.quota import QuotaStatus
@@ -21,7 +20,7 @@ def plan(
     cpu: float | None = None,
     memory: float | None = None,
     timeout: int = 3600,
-    spot: bool | Literal["only"] | None = None,
+    spot: bool | None = None,
     provider: str | None = None,
 ) -> Plan:
     """Where a job with these requirements would run, without submitting it.

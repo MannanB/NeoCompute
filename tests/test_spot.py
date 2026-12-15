@@ -72,15 +72,16 @@ def names(**kwargs):
 def test_spot_is_opt_in(market):
     assert names() == ["small"]
     assert "2 spot offer(s) fit, but the job does not allow spot" in nc.plan().explain()
-    assert names(spot=True) == ["spot/small", "spot/other", "small"]  # cheapest first, on-demand as the fallback
-    assert names(spot="only") == ["spot/small", "spot/other"]
+    assert names(spot=True) == ["spot/small", "spot/other"]  # spot only, cheapest first
+    assert names(spot="only") == ["spot/small", "spot/other"]  # older spelling of True
     nc.configure(spot=True)
     assert names()[0] == "spot/small" and names(spot=False) == ["small"]
 
 
-def test_spot_only_still_uses_free_hardware():
+def test_spot_never_uses_on_demand_even_when_free():
     nc.configure(provider="local")
-    assert names(spot="only") == ["local-subprocess"]
+    assert names(spot=True) == []
+    assert "not a spot offer" in nc.plan(spot=True).explain()
 
 
 def test_spot_setting_is_validated(monkeypatch):
@@ -89,7 +90,7 @@ def test_spot_setting_is_validated(monkeypatch):
     from neocompute.config import Config
 
     monkeypatch.setenv("NEOCOMPUTE_SPOT", "only")
-    assert Config().spot == "only"
+    assert Config().spot is True
     monkeypatch.setenv("NEOCOMPUTE_SPOT", "1")
     assert Config().spot is True
 
@@ -107,9 +108,9 @@ def test_recent_preemptions_push_an_offer_down(market):
         store.update_status(f"job-{i}", JobStatus(state=JobState.FAILED, failure=FailureKind.PREEMPTED))
         if i == 0:
             plan = nc.plan(spot=True)
-            assert [c.offer.name for c in plan.candidates] == ["spot/other", "spot/small", "small"]  # 0.4 x 1.5 > 0.5
+            assert [c.offer.name for c in plan.candidates] == ["spot/other", "spot/small"]  # 0.4 x 1.5 > 0.5
             assert "taken back 1x" in plan.candidates[1].describe()
-    assert names(spot=True) == ["spot/other", "small", "spot/small"]  # 0.4 x 3 > 1.0: on-demand is the better deal
+    assert names(spot=True) == ["spot/other", "spot/small"]  # still spot, never on-demand
 
 
 # Losing the machine
@@ -143,23 +144,10 @@ def test_real_failures_still_count(market):
     assert call.attempt == 3  # one preemption and two crashes
 
 
-def test_ends_on_demand_after_max_preemptions(market):
+def test_fails_after_max_preemptions(market):
     nc.configure(max_preemptions=1)
 
     @app.function(spot=True)
-    def f():
-        if nc.checkpoint.attempt() < 3:
-            lose_machine()
-        return "done"
-
-    assert f.remote() == "done"
-    assert [n.startswith("spot/") for n in market.ran] == [True, True, False]
-
-
-def test_spot_only_fails_after_max_preemptions(market):
-    nc.configure(max_preemptions=1)
-
-    @app.function(spot="only")
     def f():
         lose_machine()
 
@@ -168,18 +156,20 @@ def test_spot_only_fails_after_max_preemptions(market):
     assert len(market.ran) == 2 and "max_preemptions is 1" in "".join(caught.value.__notes__)
 
 
-def test_falls_back_to_on_demand_when_spot_sells_out(market):
+def test_never_falls_back_to_on_demand_when_spot_sells_out(market):
     market.sold_out.update({"spot/small", "spot/other"})
 
     @app.function(spot=True)
     def f():
         return 1
 
-    assert f.remote() == 1 and market.ran == ["small"]
+    with pytest.raises(nc.InfrastructureError):
+        f.remote()
+    assert "small" not in market.ran
 
 
 def test_waits_for_spot_to_come_back(market, quick_recovery, tmp_path):
-    @app.function(spot="only")
+    @app.function(spot=True)
     def f():
         if nc.checkpoint.attempt() == 1:
             time.sleep(1.5)
@@ -198,7 +188,7 @@ def test_waits_for_spot_to_come_back(market, quick_recovery, tmp_path):
 def test_gives_up_after_spot_wait(market, quick_recovery):
     nc.configure(spot_wait=0.3)
 
-    @app.function(spot="only")
+    @app.function(spot=True)
     def f():
         time.sleep(1.5)
         lose_machine()
@@ -358,7 +348,7 @@ def test_cli_plan_and_status(market):
     assert "market/spot/small" in run(cli, ["plan", "--provider", "market", "--spot", "yes"]).output
     assert run(cli, ["plan", "--spot", "maybe"]).exit_code == 1
 
-    @app.function(spot="only")
+    @app.function(spot=True)
     def f():
         lose_machine()
 
