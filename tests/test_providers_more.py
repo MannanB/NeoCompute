@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -129,7 +130,9 @@ class FakeLightning:
                 assert image.startswith("python:") and max_run_attempts == 1
                 log = sdk.workdir / f"{name}.log"
                 with open(log, "wb") as out:
-                    proc = subprocess.Popen(["sh", "-c", command], env=_env(sdk.shims, env), stdout=out, stderr=subprocess.STDOUT)
+                    proc = subprocess.Popen(
+                        ["sh", "-c", command], env=_env(sdk.shims, env), stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+                    )
                 _procs.append(proc)
                 sdk.interruptible[name] = interruptible
                 sdk.jobs[name] = {"proc": proc, "log": log, "machine": machine, "env": env, "started": datetime.now(timezone.utc), "stopped": None, "deleted": False}
@@ -394,7 +397,7 @@ def test_lightning_spot_contract(lightning):
     def preempt(handle):
         job = lightning.jobs[handle.data["name"]]
         assert lightning.interruptible[handle.data["name"]]
-        job["proc"].terminate()
+        os.killpg(job["proc"].pid, signal.SIGTERM)  # an eviction signals every process, not just the shell
         job["proc"].wait(timeout=60)
         job["stopped"] = True  # evicted: Stopped, though nobody asked
 

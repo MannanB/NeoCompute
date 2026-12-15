@@ -56,6 +56,7 @@ class _Cache:
         self._lock = threading.Lock()
         self._key_locks: dict[str, threading.Lock] = {}
         self._values: dict[str, tuple[float, Any]] = {}
+        self._computed: dict[str, int] = {}  # times each key was computed
 
     def _fresh(self, key: str, ttl: float) -> tuple[bool, Any]:
         with self._lock:
@@ -71,11 +72,13 @@ class _Cache:
                 return value
         with self._lock:
             key_lock = self._key_locks.setdefault(key, threading.Lock())
-        started = time.monotonic()
+        with self._lock:
+            seen = self._computed.get(key, 0)
         with key_lock:
             with self._lock:
                 hit = self._values.get(key)
-            if hit and hit[0] >= started:  # computed by another request while this one waited
+                again = self._computed.get(key, 0) != seen
+            if hit and again:  # computed by another request while this one waited
                 return hit[1]
             if not force:
                 found, value = self._fresh(key, ttl)
@@ -84,6 +87,7 @@ class _Cache:
             value = compute()
             with self._lock:
                 self._values[key] = (time.monotonic(), value)
+                self._computed[key] = self._computed.get(key, 0) + 1
             return value
 
 

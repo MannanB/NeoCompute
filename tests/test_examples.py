@@ -22,7 +22,8 @@ class GpuBox(LocalProvider):
 
 
 @pytest.fixture(autouse=True)
-def gpu_box():
+def gpu_box(monkeypatch):
+    monkeypatch.setattr("neocompute.providers.local._total_memory_gb", lambda: 64.0)  # not the test machine's
     register_provider("gpu-box", GpuBox)
     nc.configure(provider="gpu-box")
 

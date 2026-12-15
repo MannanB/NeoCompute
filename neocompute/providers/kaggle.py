@@ -76,7 +76,7 @@ import base64, glob, json, os, subprocess, sys, tempfile
 %(seal)s
 
 PYTHON, REQUIREMENTS = "%(python)s", json.loads(%(requirements)r)
-found = glob.glob("%(input_dir)s/**/%(key_file)s", recursive=True)
+found = glob.glob(%(input_dir)r + "/**/%(key_file)s", recursive=True)
 if not found:
     sys.exit("[neocompute] the key dataset is not attached to this kernel")
 with open(found[0]) as f:
